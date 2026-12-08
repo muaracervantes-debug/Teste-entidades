@@ -1,0 +1,35 @@
+name: Temporary Rust formatting
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/format.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format Rust sources
+        run: cargo fmt --all
+      - name: Commit formatting
+        shell: bash
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add '*.rs'
+            git commit -m "style: apply rustfmt formatting"
+            git push origin HEAD:main
+          else
+            echo "No formatting changes."
+          fi
