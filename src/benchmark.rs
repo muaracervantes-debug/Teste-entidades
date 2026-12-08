@@ -8,7 +8,7 @@ use crate::collision::{
     RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
-use crate::metrics::{MetricsError, evaluate_quality_transition};
+use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
 use crate::scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
 use glam::Vec2;
 
@@ -234,18 +234,18 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 resolution_samples.push(elapsed);
                 // O solver ja inclui suas deteccoes internas; nao somar uma deteccao
                 // isolada aqui, pois isso duplicaria parte do trabalho medido.
+                total_samples.push(elapsed);
                 final_world = working_world;
             }
 
             let detection_summary = summarize(detection_samples);
             // A avaliacao de qualidade e deliberadamente executada fora das janelas cronometradas.
-            let mut quality = evaluate_quality_transition(
-                &initial,
+            let mut quality = evaluate_quality_with_tolerance(
                 &final_world,
                 &detector,
                 config.penetration_tolerance,
             )?;
-            debug_assert_eq!(quality.collision_pairs, initial_collision_pairs);
+            quality.collision_pairs = initial_collision_pairs;
             let resolution = summarize(resolution_samples);
             let total = summarize(total_samples);
             let rate = if total.mean_ms > 0.0 {
