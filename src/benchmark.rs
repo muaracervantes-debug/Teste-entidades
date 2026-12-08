@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
+    CollisionDetector, CollisionSolver, HardBodySolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
     SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
@@ -137,6 +137,18 @@ pub struct BenchmarkReport {
     pub results: Vec<BenchmarkCaseResult>,
 }
 
+struct NoCollisionSolver;
+
+impl CollisionSolver for NoCollisionSolver {
+    fn solve(
+        &self,
+        _world: &mut crate::core::World,
+        _detector: &dyn CollisionDetector,
+    ) -> Result<crate::collision::SolverStats, SolverError> {
+        Ok(crate::collision::SolverStats::default())
+    }
+}
+
 pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, BenchmarkError> {
     if config.populations.is_empty()
         || config.repetitions == 0
@@ -144,7 +156,6 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
         || config.cell_size <= 0.0
         || !config.penetration_tolerance.is_finite()
         || config.penetration_tolerance < 0.0
-        || config.pbd_iterations == 0
         || !config.relaxation.is_finite()
         || !(0.0..=1.0).contains(&config.relaxation)
         || config.relaxation == 0.0
@@ -153,14 +164,23 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     }
 
     let detector = SpatialHashDetector::new(config.cell_size)?;
+    let no_collision = NoCollisionSolver;
     let positional = PositionalCorrectionSolver;
-    let pbd =
-        PbdSolver::new(config.pbd_iterations).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let pbd_1 = PbdSolver::new(1).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let pbd_2 = PbdSolver::new(2).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let pbd_4 = PbdSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let hard_body_4 = HardBodySolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let hard_body_8 = HardBodySolver::new(8).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let relaxed_pbd = RelaxedPbdSolver::new(config.pbd_iterations, config.relaxation)
         .map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let solvers: [(&str, &dyn CollisionSolver); 3] = [
+    let solvers: [(&str, &dyn CollisionSolver); 8] = [
+        ("NoCollision", &no_collision),
         ("PositionalCorrection", &positional),
-        ("PBD", &pbd),
+        ("PBD_1", &pbd_1),
+        ("PBD_2", &pbd_2),
+        ("PBD_4", &pbd_4),
+        ("HardBody_4", &hard_body_4),
+        ("HardBody_8", &hard_body_8),
         ("RelaxedPBD", &relaxed_pbd),
     ];
     let mut results = Vec::new();
@@ -180,15 +200,19 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
 
         for (solver_name, solver) in solvers {
             let mut detection_samples = Vec::with_capacity(config.repetitions);
-            for _ in 0..config.warmup_runs {
-                std::hint::black_box(detector.detect(&initial)?);
-            }
-            for _ in 0..config.repetitions {
-                let start = Instant::now();
-                let pairs = detector.detect(&initial)?;
-                let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
-                std::hint::black_box(pairs);
-                detection_samples.push(elapsed);
+            if solver_name == "NoCollision" {
+                detection_samples.resize(config.repetitions, 0.0);
+            } else {
+                for _ in 0..config.warmup_runs {
+                    std::hint::black_box(detector.detect(&initial)?);
+                }
+                for _ in 0..config.repetitions {
+                    let start = Instant::now();
+                    let pairs = detector.detect(&initial)?;
+                    let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
+                    std::hint::black_box(pairs);
+                    detection_samples.push(elapsed);
+                }
             }
 
             for _ in 0..config.warmup_runs {
@@ -256,7 +280,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
 
     Ok(BenchmarkReport {
         format_version: 1,
-        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. For each solver, detection and solver timings are measured in separate windows and paired by repetition for total_collision_processing; solver timing includes its internal detection calls. Percentiles use nearest-rank ceil((n-1)*p); with five samples p95 and p99 are the maximum. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Includes PositionalCorrection, PBD and RelaxedPBD; ImpulseSolver is excluded because this positional-quality benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where the operating system exposes them.".to_owned(),
+        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one pass; RelaxedPBD remains configurable. Detection and solver timings are separate and paired by repetition; solver timing includes internal detections. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
         results,
     })
 }
@@ -380,7 +404,7 @@ mod tests {
             ..BenchmarkConfig::default()
         };
         let report = run_benchmark(&config).unwrap();
-        assert_eq!(report.results.len(), 3);
+        assert_eq!(report.results.len(), 8);
         for result in report.results {
             assert_eq!(result.agent_count, 32);
             assert_eq!(result.detection.samples_ms.len(), 2);
