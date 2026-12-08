@@ -133,7 +133,9 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
             let contacts = detector.detect(world)?;
             stats.iterations_executed += 1;
             stats.contacts_processed += contacts.len();
-            if contacts.is_empty() { break; }
+            if contacts.is_empty() {
+                break;
+            }
             let snapshot: Vec<_> = world
                 .agents()
                 .iter()
@@ -145,12 +147,16 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 let (pa, ra, ia) = snapshot[pair.a];
                 let (pb, rb, ib) = snapshot[pair.b];
                 let inv_sum = ia + ib;
-                if inv_sum <= 0.0 { continue; }
+                if inv_sum <= 0.0 {
+                    continue;
+                }
                 let dx = f64::from(pb.x) - f64::from(pa.x);
                 let dy = f64::from(pb.y) - f64::from(pa.y);
                 let radius_sum = f64::from(ra) + f64::from(rb);
                 let d2 = dx * dx + dy * dy;
-                if d2 >= radius_sum * radius_sum { continue; }
+                if d2 >= radius_sum * radius_sum {
+                    continue;
+                }
                 let distance = d2.sqrt();
                 let (nx, ny) = if distance > 0.0 {
                     (dx / distance, dy / distance)
@@ -167,12 +173,16 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 accumulated[pair.b][1] += cy * ib;
             }
             for (agent, delta) in world.agents_mut().iter_mut().zip(accumulated) {
-                if delta[0] == 0.0 && delta[1] == 0.0 { continue; }
+                if delta[0] == 0.0 && delta[1] == 0.0 {
+                    continue;
+                }
                 let next = glam::Vec2::new(
                     (f64::from(agent.position.x) + delta[0]) as f32,
                     (f64::from(agent.position.y) + delta[1]) as f32,
                 );
-                if !next.is_finite() { return Err(SolverError::NonFiniteCorrection); }
+                if !next.is_finite() {
+                    return Err(SolverError::NonFiniteCorrection);
+                }
                 agent.position = next;
             }
             stats.corrections_applied += corrections;
@@ -830,8 +840,10 @@ mod tests {
     #[test]
     fn jacobi_solver_corrects_an_isolated_pair() {
         let mut world = pair_world();
-        let stats = JacobiPositionalCorrectionSolver::new(1).unwrap()
-            .solve(&mut world, &BruteForceDetector).unwrap();
+        let stats = JacobiPositionalCorrectionSolver::new(1)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(stats.iterations_executed, 1);
         assert_eq!(stats.contacts_processed, 1);
         assert_eq!(stats.corrections_applied, 1);
@@ -856,8 +868,14 @@ mod tests {
         ]);
         let mut a = initial.snapshot();
         let mut b = initial.snapshot();
-        JacobiPositionalCorrectionSolver::new(2).unwrap().solve(&mut a, &BruteForceDetector).unwrap();
-        JacobiPositionalCorrectionSolver::new(2).unwrap().solve(&mut b, &ReversedDetector).unwrap();
+        JacobiPositionalCorrectionSolver::new(2)
+            .unwrap()
+            .solve(&mut a, &BruteForceDetector)
+            .unwrap();
+        JacobiPositionalCorrectionSolver::new(2)
+            .unwrap()
+            .solve(&mut b, &ReversedDetector)
+            .unwrap();
         assert_eq!(a, b);
     }
 
@@ -871,7 +889,10 @@ mod tests {
             Agent::new(Vec2::ZERO, 2.0, 0.0),
             Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
         ]);
-        JacobiPositionalCorrectionSolver::new(1).unwrap().solve(&mut world, &BruteForceDetector).unwrap();
+        JacobiPositionalCorrectionSolver::new(1)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(world.agents()[0].position, Vec2::ZERO);
         assert!((world.agents()[1].position.x - 4.0).abs() < 1e-5);
     }
