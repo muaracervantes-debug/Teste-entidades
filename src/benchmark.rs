@@ -114,6 +114,10 @@ pub struct BenchmarkCaseResult {
     pub repetitions: usize,
     /// Estimativa do armazenamento contiguo dos agentes; nao representa RSS do processo.
     pub estimated_agent_storage_bytes: usize,
+    /// RSS atual do processo no instante da coleta, em bytes.
+    pub process_memory_current_bytes: Option<u64>,
+    /// Pico de RSS do processo desde seu inicio, em bytes.
+    pub process_memory_peak_bytes: Option<u64>,
     pub detection: TimingSummary,
     /// Tempo do solver inclui as deteccoes internas que ele executar.
     pub resolution: TimingSummary,
@@ -219,6 +223,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 0.0
             };
 
+            let process_memory = process_memory_usage();
+
             results.push(BenchmarkCaseResult {
                 scenario: scenario_name(config.scenario).to_owned(),
                 agent_count,
@@ -228,12 +234,16 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 repetitions: config.repetitions,
                 estimated_agent_storage_bytes: agent_count
                     .saturating_mul(std::mem::size_of::<Agent>()),
+                process_memory_current_bytes: process_memory.map(|usage| usage.current_bytes),
+                process_memory_peak_bytes: process_memory.map(|usage| usage.peak_bytes),
                 detection: detection_summary.clone(),
                 resolution,
                 total_collision_processing: total,
                 processing_rate_fps_equivalent: rate,
                 quality: BenchmarkQuality {
                     collision_pairs: quality.collision_pairs,
+                    remaining_overlaps: quality.remaining_overlaps,
+                    overlapping_agents: quality.overlapping_agents,
                     unresolved_pairs: quality.unresolved_pairs,
                     mean_penetration: quality.mean_penetration,
                     max_penetration: quality.max_penetration,
@@ -244,9 +254,94 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
 
     Ok(BenchmarkReport {
         format_version: 1,
-        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. For each solver, detection and solver timings are measured in separate windows and paired by repetition for total_collision_processing; solver timing includes its internal detection calls. Percentiles use nearest-rank ceil((n-1)*p); with five samples p95 and p99 are the maximum. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Includes PositionalCorrection, PBD and RelaxedPBD; ImpulseSolver is excluded because this positional-quality benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory is estimated agent storage, not process RSS.".to_owned(),
+        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. For each solver, detection and solver timings are measured in separate windows and paired by repetition for total_collision_processing; solver timing includes its internal detection calls. Percentiles use nearest-rank ceil((n-1)*p); with five samples p95 and p99 are the maximum. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Includes PositionalCorrection, PBD and RelaxedPBD; ImpulseSolver is excluded because this positional-quality benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where the operating system exposes them.".to_owned(),
         results,
     })
+}
+
+
+#[derive(Debug, Clone, Copy)]
+struct ProcessMemoryUsage {
+    current_bytes: u64,
+    peak_bytes: u64,
+}
+
+/// Le memoria residente real del proceso (RSS) y su pico cuando el SO lo soporta.
+/// En plataformas sin una implementacion disponible, el JSON registra null.
+#[cfg(target_os = "linux")]
+fn process_memory_usage() -> Option<ProcessMemoryUsage> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let parse_kib = |key: &str| -> Option<u64> {
+        status.lines().find_map(|line| {
+            let value = line.strip_prefix(key)?.split_whitespace().next()?;
+            value.parse::<u64>().ok()?.checked_mul(1024)
+        })
+    };
+    Some(ProcessMemoryUsage {
+        current_bytes: parse_kib("VmRSS:")?,
+        peak_bytes: parse_kib("VmHWM:")?,
+    })
+}
+
+#[cfg(windows)]
+fn process_memory_usage() -> Option<ProcessMemoryUsage> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct ProcessMemoryCountersEx {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCountersEx,
+            size: u32,
+        ) -> i32;
+    }
+    let mut counters = ProcessMemoryCountersEx {
+        cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+        page_fault_count: 0,
+        peak_working_set_size: 0,
+        working_set_size: 0,
+        quota_peak_paged_pool_usage: 0,
+        quota_paged_pool_usage: 0,
+        quota_peak_non_paged_pool_usage: 0,
+        quota_non_paged_pool_usage: 0,
+        pagefile_usage: 0,
+        peak_pagefile_usage: 0,
+        private_usage: 0,
+    };
+    // SAFETY: handle is the current process and counters points to a correctly sized struct.
+    let ok = unsafe {
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut counters,
+            counters.cb,
+        )
+    };
+    (ok != 0).then_some(ProcessMemoryUsage {
+        current_bytes: counters.working_set_size as u64,
+        peak_bytes: counters.peak_working_set_size as u64,
+    })
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn process_memory_usage() -> Option<ProcessMemoryUsage> {
+    None
 }
 
 fn scenario_name(scenario: ScenarioKind) -> &'static str {
