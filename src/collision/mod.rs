@@ -8,7 +8,7 @@ pub use brute_force::BruteForceDetector;
 pub use detector::{CollisionDetector, DetectionError};
 pub use pair::CollisionPair;
 pub use solver::{
-    CollisionSolver, HardBodySolver, ImpulseSolver, PbdSolver, PositionalCorrectionSolver,
+    CollisionSolver, HardBodySolver, ImpulseSolver, JacobiPositionalCorrectionSolver, PbdSolver, PositionalCorrectionSolver,
     RelaxedPbdSolver, SolverConfigError, SolverError, SolverStats,
 };
 pub use spatial_hash::SpatialHashDetector;
