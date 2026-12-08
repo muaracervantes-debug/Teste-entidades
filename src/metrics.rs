@@ -5,13 +5,14 @@ use crate::core::World;
 
 /// Medidas de qualidade calculadas fora da janela cronometrada do solver.
 ///
-/// `collision_pairs` conta os pares retornados pelo detector.
-/// `unresolved_pairs` conta somente pares cuja penetracao excede a tolerancia.
+/// `collision_pairs` conta os pares no estado avaliado por esta funcao.
+/// Para comparar antes/depois, use `evaluate_quality_transition`.
+/// `unresolved_pairs` conta pares cuja penetracao excede a tolerancia.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct QualityMetrics {
-    /// Pares sobrepostos encontrados no estado avaliado (pos-resolucao no benchmark).
+    /// Pares sobrepostos no estado inicial (na comparacao de transicao).
     pub collision_pairs: usize,
-    /// Alias explicito para a quantidade de sobreposicoes restantes.
+    /// Pares sobrepostos no estado final avaliado.
     pub remaining_overlaps: usize,
     /// Quantidade de agentes distintos que participam de ao menos uma sobreposicao.
     pub overlapping_agents: usize,
@@ -62,6 +63,22 @@ pub fn evaluate_quality(
     detector: &dyn CollisionDetector,
 ) -> Result<QualityMetrics, MetricsError> {
     evaluate_quality_with_tolerance(world, detector, 0.0)
+}
+
+/// Compara o estado inicial com o estado final de uma resolucao.
+///
+/// `collision_pairs` representa a carga inicial de contatos; `remaining_overlaps`
+/// e `unresolved_pairs` descrevem exclusivamente o estado final.
+pub fn evaluate_quality_transition(
+    initial_world: &World,
+    final_world: &World,
+    detector: &dyn CollisionDetector,
+    tolerance: f64,
+) -> Result<QualityMetrics, MetricsError> {
+    let initial_pairs = detector.detect(initial_world)?.len();
+    let mut final_metrics = evaluate_quality_with_tolerance(final_world, detector, tolerance)?;
+    final_metrics.collision_pairs = initial_pairs;
+    Ok(final_metrics)
 }
 
 /// Avalia contatos remanescentes. Um par e considerado nao resolvido quando sua
@@ -156,6 +173,26 @@ mod tests {
         assert_eq!(metrics.unresolved_pairs, 1);
         assert!((metrics.mean_penetration - 2.0).abs() < 1e-9);
         assert!((metrics.max_penetration - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn transition_metrics_distinguish_initial_and_remaining_overlaps() {
+        let initial = World::new(vec![
+            Agent::new(Vec2::ZERO, 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(20.0, 0.0), 1.0, 1.0),
+        ]);
+        let mut final_world = initial.snapshot();
+        final_world.agents_mut()[1].position.x = 4.0;
+        let metrics = evaluate_quality_transition(
+            &initial,
+            &final_world,
+            &BruteForceDetector,
+            0.001,
+        ).unwrap();
+        assert_eq!(metrics.collision_pairs, 1);
+        assert_eq!(metrics.remaining_overlaps, 0);
+        assert_eq!(metrics.unresolved_pairs, 0);
     }
 
     #[test]
