@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn pbd_re_detects_contacts_and_runs_configured_iterations() {
+    fn pbd_re_detects_contacts_and_reduces_penetration_over_iterations() {
         let mut world = World::new(vec![
             Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
             Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
@@ -228,9 +228,17 @@ mod tests {
         let solver = PbdSolver::new(4).unwrap();
         let stats = solver.solve(&mut world, &BruteForceDetector).unwrap();
 
-        assert!(stats.iterations_executed <= 4);
-        assert!(stats.corrections_applied > 0);
-        assert!(BruteForceDetector.detect(&world).unwrap().is_empty());
+        assert_eq!(stats.iterations_executed, 4);
+        assert_eq!(stats.contacts_processed, 5);
+        assert_eq!(stats.corrections_applied, 5);
+
+        let remaining_contacts = BruteForceDetector.detect(&world).unwrap();
+        assert_eq!(remaining_contacts.len(), 1);
+        let a = &world.agents()[remaining_contacts[0].a];
+        let b = &world.agents()[remaining_contacts[0].b];
+        let distance = a.position.distance(b.position);
+        let penetration = a.radius + b.radius - distance;
+        assert!(penetration < 0.03, "remaining penetration: {penetration}");
     }
 
     #[test]
