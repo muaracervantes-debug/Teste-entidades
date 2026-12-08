@@ -109,12 +109,7 @@ mod tests {
 
     #[test]
     fn creates_agent_with_initial_velocity() {
-        let agent = Agent::new_with_velocity(
-            Vec2::new(2.0, 3.0),
-            Vec2::new(-1.0, 4.0),
-            2.0,
-            0.5,
-        );
+        let agent = Agent::new_with_velocity(Vec2::new(2.0, 3.0), Vec2::new(-1.0, 4.0), 2.0, 0.5);
         assert_eq!(agent.velocity, Vec2::new(-1.0, 4.0));
     }
 
@@ -139,12 +134,7 @@ mod tests {
             Err(AgentError::NonFinitePosition)
         );
         assert_eq!(
-            Agent::try_new_with_velocity(
-                Vec2::ZERO,
-                Vec2::new(0.0, f32::INFINITY),
-                1.0,
-                1.0
-            ),
+            Agent::try_new_with_velocity(Vec2::ZERO, Vec2::new(0.0, f32::INFINITY), 1.0, 1.0),
             Err(AgentError::NonFiniteVelocity)
         );
     }
