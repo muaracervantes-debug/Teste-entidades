@@ -1,15 +1,23 @@
 use std::fs;
 use std::path::PathBuf;
 
-use collision_lab::{BenchmarkConfig, Timestep, UniformWorldConfig, World, WorldBounds, run_benchmark};
+use collision_lab::{
+    BenchmarkConfig, Timestep, UniformWorldConfig, World, WorldBounds, run_benchmark,
+};
 use glam::Vec2;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--benchmark") {
-        let output = args.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("benchmark-results.json"));
+        let output = args
+            .next()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("benchmark-results.json"));
         let config = BenchmarkConfig::default();
-        println!("Executando benchmark: populacoes {:?}, {} repeticoes", config.populations, config.repetitions);
+        println!(
+            "Executando benchmark: populacoes {:?}, {} repeticoes",
+            config.populations, config.repetitions
+        );
         let report = run_benchmark(&config)?;
         let json = serde_json::to_string_pretty(&report)?;
         fs::write(&output, json)?;
