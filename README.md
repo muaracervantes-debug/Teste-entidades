@@ -8,7 +8,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 
 ## Estado do projeto
 
-Em desenvolvimento. O primeiro marco estabelece o projeto Rust e o nucleo minimo da simulacao. Nenhum resultado de benchmark ou algoritmo de resolucao e considerado validado nesta etapa.
+M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Nenhum algoritmo de colisao ou resultado de benchmark esta validado.
 
 ## Requisitos
 
@@ -25,15 +25,25 @@ cargo test
 cargo run --release
 ```
 
+## Nucleo implementado
+
+- `Agent::try_new`: valida posicao, raio e massa inversa.
+- `World::snapshot`: clona o estado para experimentos isolados.
+- `World::uniform`: gera populacao uniforme com seed explicita usando ChaCha8.
+- `WorldBounds`: define os limites do mundo e impede que os circulos gerados ultrapassem as bordas.
+- `Timestep`: intervalo fixo em segundos; padrao de 1/60 s.
+
+A geracao uniforme permite sobreposicoes entre agentes intencionalmente. Isso e necessario para cenarios que testam deteccao e resolucao. A mesma seed e a mesma configuracao produzem exatamente o mesmo estado inicial.
+
 ## Estrutura
 
-- `core/`: agentes, mundo e estado da simulacao.
-- `collision/`: deteccao, estruturas espaciais e solvers.
-- `scenarios/`: geracao deterministica de cenarios.
-- `metrics/`: metricas de desempenho e qualidade.
-- `benchmark/`: execucao automatizada dos experimentos.
-- `reporting/`: exportacao e comparacao de resultados.
-- `rendering/`: visualizacao opcional.
+- `core/`: agentes, mundo, geracao deterministica e timestep.
+- `collision/`: deteccao, estruturas espaciais e solvers (proxima etapa).
+- `scenarios/`: cenarios experimentais (a implementar).
+- `metrics/`: metricas de desempenho e qualidade (a implementar).
+- `benchmark/`: execucao automatizada (a implementar).
+- `reporting/`: exportacao e comparacao de resultados (a implementar).
+- `rendering/`: visualizacao opcional (a implementar).
 
 ## Principios metodologicos
 
