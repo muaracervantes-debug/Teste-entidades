@@ -12,7 +12,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 - M5: tres cenarios estaticos reproduziveis implementados.
 - M6: avaliacao independente da qualidade pos-resolucao, com tolerancia configuravel.
 - M7 (primeira versao): benchmark headless reproduzivel, temporizacao separada e exportacao JSON.
-- Dinamica temporal, medicao de RSS real e comparacao paralela ainda nao implementadas.
+- M8 em andamento: fundacao do estado dinamico dos agentes (velocidade inicial validada). Integracao temporal e solver por impulsos serao etapas seguintes. Medicao de RSS real e comparacao paralela ainda nao implementadas.
 - Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
