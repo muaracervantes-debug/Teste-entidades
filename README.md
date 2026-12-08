@@ -8,7 +8,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 
 ## Estado do projeto
 
-M4 concluido no codigo (correcao posicional e PBD); M3 concluido no codigo (detectores brute force e spatial hash); M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Os testes de deteccao foram escritos para comparar o Spatial Hash com brute force, mas ainda precisam ser executados em Windows. Nenhum resultado de benchmark esta validado.
+M5 iniciado: cenarios estaticos reproduziveis de sobreposicao inicial, alta densidade e distribuicao uniforme. M4 concluido no codigo (correcao posicional e PBD); M3 concluido no codigo (detectores brute force e spatial hash); M2 concluido no codigo. O CI Windows valida formatacao, testes headless e compilacao da feature desktop. Nenhum resultado de benchmark esta validado.
 
 ## Requisitos
 
@@ -49,7 +49,7 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3 e mante
 
 PBD e uma familia de resolucao posicional baseada em restricoes. Variar o numero de iteracoes e uma configuracao do mesmo solver, nao um algoritmo independente. O solver de impulsos (velocidades), que pode ser avaliado como uma tecnica distinta sob a designacao HardBody apos definicao formal, ainda nao foi implementado.
 
-## Nucleo implementado
+## Cenarios experimentais (M5)\n\n`ScenarioKind` oferece tres distribuicoes iniciais reproduziveis: `InitialOverlap` (grade compacta com contatos intencionais), `HighDensity` (agentes confinados a regiao central de metade da largura e altura do mundo) e `UniformDistribution` (distribuicao uniforme por todo o mundo). `ScenarioConfig` compartilha populacao, limites, raio, massa inversa e seed. Cenarios dinamicos de pressao de contato e gargalo ficam para uma etapa posterior, pois exigem velocidade e dinamica temporal, ainda ausentes do modelo de agente.\n\n## Nucleo implementado
 
 - `Agent::try_new`: valida posicao, raio e massa inversa.
 - `World::snapshot`: clona o estado para experimentos isolados.
@@ -63,7 +63,7 @@ A geracao uniforme permite sobreposicoes entre agentes intencionalmente. Isso e 
 
 - `core/`: agentes, mundo, geracao deterministica e timestep.
 - `collision/`: detectores, pares de contato e solvers posicionais.
-- `scenarios/`: cenarios experimentais (a implementar).
+- `scenarios`: geracao deterministica dos cenarios estaticos de M5.
 - `metrics/`: metricas de desempenho e qualidade (a implementar).
 - `benchmark/`: execucao automatizada (a implementar).
 - `reporting/`: exportacao e comparacao de resultados (a implementar).
