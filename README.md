@@ -12,7 +12,9 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 - M5: tres cenarios estaticos reproduziveis implementados.
 - M6: avaliacao independente da qualidade pos-resolucao, com tolerancia configuravel.
 - M7 (primeira versao): benchmark headless reproduzivel, temporizacao separada e exportacao JSON.
-- M8 em andamento: estado dinamico dos agentes com velocidade inicial validada e integracao temporal explicita no mundo. `World::integrate(Timestep)` avanca agentes dinamicos, preserva estaticos e rejeita estados/resultados nao finitos sem atualizacao parcial. Solver por impulsos e aceleracao ainda serao etapas seguintes. Medicao de RSS real e comparacao paralela ainda nao implementadas.
+- M8: estado dinamico dos agentes com velocidade inicial validada e integracao temporal explicita no mundo. `World::integrate(Timestep)` avanca agentes dinamicos, preserva estaticos e rejeita estados/resultados nao finitos sem atualizacao parcial.
+- M9: solver baseado em impulsos com restituicao e atrito de Coulomb, validado pelo CI.
+- M10 em andamento: cenario dinamico deterministico `HeadOnCollision`, com duas fileiras de agentes em movimento oposto.
 - Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
@@ -51,13 +53,14 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 
 ## Cenarios (M5)
 
-`ScenarioKind` fornece tres distribuicoes iniciais reproduziveis:
+`ScenarioKind` fornece distribuicoes iniciais reproduziveis:
 
 - `InitialOverlap`: grade compacta com sobreposicoes intencionais.
 - `HighDensity`: agentes confinados a regiao central.
 - `UniformDistribution`: distribuicao uniforme por todo o mundo.
+- `HeadOnCollision`: agentes dinamicos em duas fileiras, deslocando-se um contra o outro; util para avaliar sequencias de contatos e resposta a impulsos.
 
-`ScenarioConfig` compartilha populacao, limites, raio, massa inversa e seed. Pressao de contato e gargalo dinamicos exigem velocidade e dinamica temporal, ainda ausentes do modelo.
+`ScenarioConfig` compartilha populacao, limites, raio, massa inversa e seed. O cenario dinamico permite exercitar integracao temporal e o solver de impulsos em uma configuracao reproduzivel.
 
 ## Metricas e benchmark (M6-M7)
 
