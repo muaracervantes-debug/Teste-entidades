@@ -150,6 +150,52 @@ impl CollisionSolver for PbdSolver {
     }
 }
 
+/// HardBody: resolve repetidamente o conjunto inicial de contatos, sem refazer a deteccao.
+/// Diferencia-se do PBD, que atualiza a lista de contatos a cada iteracao.
+#[derive(Debug, Clone, Copy)]
+pub struct HardBodySolver {
+    iterations: usize,
+}
+
+impl HardBodySolver {
+    pub fn new(iterations: usize) -> Result<Self, SolverConfigError> {
+        if iterations == 0 {
+            return Err(SolverConfigError::ZeroIterations);
+        }
+        Ok(Self { iterations })
+    }
+
+    pub fn iterations(&self) -> usize {
+        self.iterations
+    }
+}
+
+impl CollisionSolver for HardBodySolver {
+    fn solve(
+        &self,
+        world: &mut World,
+        detector: &dyn CollisionDetector,
+    ) -> Result<SolverStats, SolverError> {
+        let contacts = detector.detect(world)?;
+        let mut stats = SolverStats::default();
+        for _ in 0..self.iterations {
+            stats.iterations_executed += 1;
+            stats.contacts_processed += contacts.len();
+            let mut corrections = 0;
+            for &pair in &contacts {
+                if correct_pair(world, pair)? {
+                    corrections += 1;
+                }
+            }
+            stats.corrections_applied += corrections;
+            if corrections == 0 {
+                break;
+            }
+        }
+        Ok(stats)
+    }
+}
+
 /// Position Based Dynamics com relaxamento configuravel.
 /// O fator em (0, 1] limita cada deslocamento para favorecer convergencia suave.
 #[derive(Debug, Clone, Copy, PartialEq)]
