@@ -143,31 +143,41 @@ fn correct_pair(world: &mut World, pair: CollisionPair) -> Result<bool, SolverEr
     let a = &mut left[pair.a];
     let b = &mut right[0];
 
-    let total_inverse_mass = a.inverse_mass + b.inverse_mass;
+    let inverse_a = f64::from(a.inverse_mass);
+    let inverse_b = f64::from(b.inverse_mass);
+    let total_inverse_mass = inverse_a + inverse_b;
     if total_inverse_mass <= 0.0 {
         return Ok(false);
     }
 
-    let delta = b.position - a.position;
-    let distance_squared = delta.length_squared();
-    let radius_sum = a.radius + b.radius;
-    let radius_sum_squared = radius_sum * radius_sum;
-    if distance_squared >= radius_sum_squared {
+    let dx = f64::from(b.position.x) - f64::from(a.position.x);
+    let dy = f64::from(b.position.y) - f64::from(a.position.y);
+    let distance_squared = dx * dx + dy * dy;
+    let radius_sum = f64::from(a.radius) + f64::from(b.radius);
+    if distance_squared >= radius_sum * radius_sum {
         return Ok(false);
     }
 
-    let (normal, distance) = if distance_squared > 0.0 {
-        let distance = distance_squared.sqrt();
-        (delta / distance, distance)
+    let distance = distance_squared.sqrt();
+    let (normal_x, normal_y) = if distance > 0.0 {
+        (dx / distance, dy / distance)
     } else {
         // Direcao fixa e reproduzivel para centros coincidentes.
-        (glam::Vec2::X, 0.0)
+        (1.0, 0.0)
     };
-
     let penetration = radius_sum - distance;
-    let correction = normal * (penetration / total_inverse_mass);
-    let next_a = a.position - correction * a.inverse_mass;
-    let next_b = b.position + correction * b.inverse_mass;
+    let magnitude = penetration / total_inverse_mass;
+    let correction_x = normal_x * magnitude;
+    let correction_y = normal_y * magnitude;
+
+    let next_a = glam::Vec2::new(
+        (f64::from(a.position.x) - correction_x * inverse_a) as f32,
+        (f64::from(a.position.y) - correction_y * inverse_a) as f32,
+    );
+    let next_b = glam::Vec2::new(
+        (f64::from(b.position.x) + correction_x * inverse_b) as f32,
+        (f64::from(b.position.y) + correction_y * inverse_b) as f32,
+    );
     if !next_a.is_finite() || !next_b.is_finite() {
         return Err(SolverError::NonFiniteCorrection);
     }
