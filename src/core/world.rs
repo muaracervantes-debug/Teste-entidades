@@ -16,7 +16,10 @@ impl fmt::Display for WorldStepError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonFiniteState { agent_index } => {
-                write!(f, "integration produced or encountered non-finite state for agent {agent_index}")
+                write!(
+                    f,
+                    "integration produced or encountered non-finite state for agent {agent_index}"
+                )
             }
         }
     }
