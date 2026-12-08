@@ -245,6 +245,7 @@ fn scenario_name(scenario: ScenarioKind) -> &'static str {
         ScenarioKind::InitialOverlap => "InitialOverlap",
         ScenarioKind::HighDensity => "HighDensity",
         ScenarioKind::UniformDistribution => "UniformDistribution",
+        ScenarioKind::HeadOnCollision => "HeadOnCollision",
     }
 }
 
