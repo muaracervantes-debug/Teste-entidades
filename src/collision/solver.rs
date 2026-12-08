@@ -456,7 +456,7 @@ mod tests {
             Agent::new_with_velocity(Vec2::ZERO, Vec2::new(8.0, 0.0), 1.0, 0.0),
             Agent::new_with_velocity(Vec2::new(1.0, 0.0), -Vec2::X, 1.0, 1.0),
         ]);
-        ImpulseSolver::new(0.0, 0.0)
+        ImpulseSolver::new(1.0, 0.0)
             .unwrap()
             .solve(&mut world, &BruteForceDetector)
             .unwrap();
