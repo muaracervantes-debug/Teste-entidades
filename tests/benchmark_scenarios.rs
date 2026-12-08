@@ -1,4 +1,4 @@
-use collision_lab::{run_benchmark, BenchmarkConfig, ScenarioKind};
+use collision_lab::{BenchmarkConfig, ScenarioKind, run_benchmark};
 
 #[test]
 fn benchmark_records_custom_relaxed_pbd_configuration() {
@@ -41,8 +41,11 @@ fn benchmark_supports_all_three_static_comparison_scenarios() {
         let report = run_benchmark(&config).unwrap();
 
         assert_eq!(report.results.len(), 8);
-        assert!(report.results.iter().all(|result| {
-            result.scenario == format!("{scenario:?}")
-        }));
+        assert!(
+            report
+                .results
+                .iter()
+                .all(|result| { result.scenario == format!("{scenario:?}") })
+        );
     }
 }
