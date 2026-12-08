@@ -128,6 +128,7 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
             let snapshot: Vec<_> = world.agents().iter()
                 .map(|a| (a.position, a.radius, f64::from(a.inverse_mass))).collect();
             let mut accumulated = vec![[0.0_f64; 2]; snapshot.len()];
+            let mut corrections = 0;
             for pair in contacts {
                 let (pa, ra, ia) = snapshot[pair.a];
                 let (pb, rb, ib) = snapshot[pair.b];
@@ -143,12 +144,12 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 let magnitude = (radius_sum - distance) / inv_sum;
                 let cx = nx * magnitude;
                 let cy = ny * magnitude;
+                corrections += 1;
                 accumulated[pair.a][0] -= cx * ia;
                 accumulated[pair.a][1] -= cy * ia;
                 accumulated[pair.b][0] += cx * ib;
                 accumulated[pair.b][1] += cy * ib;
             }
-            let mut corrections = 0;
             for (agent, delta) in world.agents_mut().iter_mut().zip(accumulated) {
                 if delta[0] == 0.0 && delta[1] == 0.0 { continue; }
                 let next = glam::Vec2::new(
@@ -157,7 +158,6 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 );
                 if !next.is_finite() { return Err(SolverError::NonFiniteCorrection); }
                 agent.position = next;
-                corrections += 1;
             }
             stats.corrections_applied += corrections;
         }
@@ -818,7 +818,7 @@ mod tests {
             .solve(&mut world, &BruteForceDetector).unwrap();
         assert_eq!(stats.iterations_executed, 1);
         assert_eq!(stats.contacts_processed, 1);
-        assert_eq!(stats.corrections_applied, 2);
+        assert_eq!(stats.corrections_applied, 1);
         assert!((world.agents()[1].position.x - world.agents()[0].position.x - 4.0).abs() < 1e-5);
     }
 
