@@ -102,31 +102,43 @@ impl CollisionSolver for PositionalCorrectionSolver {
     }
 }
 
-
 /// Jacobi-style positional correction. Each iteration computes every contact
 /// correction from one shared position snapshot, then applies accumulated
 /// displacements simultaneously.
 #[derive(Debug, Clone, Copy)]
-pub struct JacobiPositionalCorrectionSolver { iterations: usize }
+pub struct JacobiPositionalCorrectionSolver {
+    iterations: usize,
+}
 
 impl JacobiPositionalCorrectionSolver {
     pub fn new(iterations: usize) -> Result<Self, SolverConfigError> {
-        if iterations == 0 { return Err(SolverConfigError::ZeroIterations); }
+        if iterations == 0 {
+            return Err(SolverConfigError::ZeroIterations);
+        }
         Ok(Self { iterations })
     }
-    pub fn iterations(&self) -> usize { self.iterations }
+    pub fn iterations(&self) -> usize {
+        self.iterations
+    }
 }
 
 impl CollisionSolver for JacobiPositionalCorrectionSolver {
-    fn solve(&self, world: &mut World, detector: &dyn CollisionDetector) -> Result<SolverStats, SolverError> {
+    fn solve(
+        &self,
+        world: &mut World,
+        detector: &dyn CollisionDetector,
+    ) -> Result<SolverStats, SolverError> {
         let mut stats = SolverStats::default();
         for _ in 0..self.iterations {
             let contacts = detector.detect(world)?;
             stats.iterations_executed += 1;
             stats.contacts_processed += contacts.len();
             if contacts.is_empty() { break; }
-            let snapshot: Vec<_> = world.agents().iter()
-                .map(|a| (a.position, a.radius, f64::from(a.inverse_mass))).collect();
+            let snapshot: Vec<_> = world
+                .agents()
+                .iter()
+                .map(|a| (a.position, a.radius, f64::from(a.inverse_mass)))
+                .collect();
             let mut accumulated = vec![[0.0_f64; 2]; snapshot.len()];
             let mut corrections = 0;
             for pair in contacts {
@@ -140,7 +152,11 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 let d2 = dx * dx + dy * dy;
                 if d2 >= radius_sum * radius_sum { continue; }
                 let distance = d2.sqrt();
-                let (nx, ny) = if distance > 0.0 { (dx / distance, dy / distance) } else { (1.0, 0.0) };
+                let (nx, ny) = if distance > 0.0 {
+                    (dx / distance, dy / distance)
+                } else {
+                    (1.0, 0.0)
+                };
                 let magnitude = (radius_sum - distance) / inv_sum;
                 let cx = nx * magnitude;
                 let cy = ny * magnitude;
@@ -847,7 +863,10 @@ mod tests {
 
     #[test]
     fn jacobi_solver_respects_static_agents_and_validates_iterations() {
-        assert_eq!(JacobiPositionalCorrectionSolver::new(0).unwrap_err(), SolverConfigError::ZeroIterations);
+        assert_eq!(
+            JacobiPositionalCorrectionSolver::new(0).unwrap_err(),
+            SolverConfigError::ZeroIterations
+        );
         let mut world = World::new(vec![
             Agent::new(Vec2::ZERO, 2.0, 0.0),
             Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
@@ -856,5 +875,4 @@ mod tests {
         assert_eq!(world.agents()[0].position, Vec2::ZERO);
         assert!((world.agents()[1].position.x - 4.0).abs() < 1e-5);
     }
-
 }
