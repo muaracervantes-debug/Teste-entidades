@@ -54,7 +54,9 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 ## Solvers (M4)
 
 - `PositionalCorrectionSolver`: uma passagem sobre os contatos detectados no inicio.
-- `PbdSolver`: refaz a deteccao a cada iteracao.
+- `PbdSolver`: refaz a deteccao a cada iteracao; o benchmark compara 1, 2 e 4 iteracoes.
+- `HardBodySolver`: detecta os contatos uma vez e percorre repetidamente essa lista fixa; o benchmark compara 4 e 8 iteracoes.
+- `NoCollision`: grupo de controle, sem executar deteccao nem resolucao dentro da janela cronometrada.
 - `RelaxedPbdSolver`: PBD iterativo com fator de relaxamento configuravel em `(0, 1]`, limitando o deslocamento aplicado por contato em cada iteracao.
 - Ambos distribuem o deslocamento conforme a massa inversa; agentes com massa inversa zero sao estaticos.
 - Centros coincidentes usam direcao deterministica.
@@ -82,11 +84,11 @@ cargo run --release -- --benchmark
 cargo run --release -- --benchmark resultados.json
 ```
 
-A configuracao padrao executa populacoes de 1.000, 10.000, 50.000 e 100.000 agentes, com uma rodada de aquecimento e cinco repeticoes. Cada repeticao de solver comeca de uma copia identica do estado inicial. A deteccao e cronometrada separadamente para cada solver e suas amostras sao pareadas por indice com as amostras de resolucao; o tempo de resolucao inclui as deteccoes internas realizadas pelo solver. Sao comparados `PositionalCorrection`, `PBD` e `RelaxedPBD` (quatro iteracoes, relaxamento 0,65 por padrao). `ImpulseSolver` nao faz parte desta comparacao posicional: sua avaliacao requer uma metodologia temporal com integracao e metricas de velocidade. O custo de avaliacao da qualidade fica fora das janelas cronometradas.
+A configuracao padrao executa populacoes de 1.000, 10.000, 50.000 e 100.000 agentes, com uma rodada de aquecimento e cinco repeticoes. Cada repeticao de solver comeca de uma copia identica do estado inicial. A deteccao e cronometrada separadamente para cada solver e suas amostras sao pareadas por indice com as amostras de resolucao; o tempo de resolucao inclui as deteccoes internas realizadas pelo solver. Sao comparados o controle `NoCollision`, `PositionalCorrection`, `PBD` com 1, 2 e 4 iteracoes, `HardBody` com 4 e 8 iteracoes e `RelaxedPBD` (quatro iteracoes por padrao, relaxamento 0,65). `ImpulseSolver` nao faz parte desta comparacao posicional: sua avaliacao requer uma metodologia temporal com integracao e metricas de velocidade. O custo de avaliacao da qualidade fica fora das janelas cronometradas.
 
 O JSON registra amostras, media, p50, p95, p99, minimo, maximo. Percentis usam o indice `ceil((n - 1) * p)` sobre amostras ordenadas; com cinco amostras, p95 e p99 correspondem ao maximo. pares detectados e nao resolvidos, penetracao media/maxima e taxa equivalente de processamento (`1000 / tempo_ms`). Essa taxa nao e FPS de renderizacao. A memoria reporta a estimativa do armazenamento contiguo dos agentes (`size_of::<Agent>() * quantidade`) e snapshots do RSS real atual e de pico do processo, em bytes, quando suportados pelo sistema operacional (Windows via GetProcessMemoryInfo e Linux via /proc/self/status). Em outras plataformas sem implementacao, os campos RSS ficam null. A qualidade registra `remaining_overlaps` (pares sobrepostos remanescentes), `overlapping_agents` (agentes distintos envolvidos), `collision_pairs` e `unresolved_pairs` (penetracao acima da tolerancia).
 
-A versao atual mede Spatial Hash com Positional Correction, PBD e RelaxedPBD, em execucao single-thread. Brute force permanece como referencia de validacao em populacoes pequenas; nao e executado automaticamente para 100 mil agentes devido ao custo O(n²). Para resultados comparaveis, executar em build release, na mesma maquina e sem carga concorrente significativa.
+A versao atual mede Spatial Hash com NoCollision, Positional Correction, PBD (1/2/4), HardBody (4/8) e RelaxedPBD, em execucao single-thread. Brute force permanece como referencia de validacao em populacoes pequenas; nao e executado automaticamente para 100 mil agentes devido ao custo O(n²). Para resultados comparaveis, executar em build release, na mesma maquina e sem carga concorrente significativa.
 
 ## Principios metodologicos
 
