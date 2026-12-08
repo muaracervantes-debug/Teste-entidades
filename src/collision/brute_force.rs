@@ -1,6 +1,6 @@
 use crate::core::World;
 
-use super::{CollisionPair, CollisionDetector, DetectionError, detector::overlaps};
+use super::{CollisionDetector, CollisionPair, DetectionError, detector::overlaps};
 
 /// Detector O(n^2), usado como referencia exata para validar estruturas espaciais.
 #[derive(Debug, Default, Clone, Copy)]
@@ -24,8 +24,8 @@ impl CollisionDetector for BruteForceDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec2;
     use crate::core::Agent;
+    use glam::Vec2;
 
     #[test]
     fn detects_overlap_but_not_tangency_or_self_pairs() {

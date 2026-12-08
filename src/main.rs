@@ -18,7 +18,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Collision Lab | headless");
     println!("Agentes: {}", initial_world.len());
     println!("Seed: {}", config.seed);
-    println!("Timestep: {:.6} s ({:.1} Hz)", timestep.delta_seconds(), timestep.frequency_hz());
+    println!(
+        "Timestep: {:.6} s ({:.1} Hz)",
+        timestep.delta_seconds(),
+        timestep.frequency_hz()
+    );
     println!("Snapshot identico: {}", initial_world == benchmark_snapshot);
 
     Ok(())

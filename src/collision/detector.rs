@@ -15,8 +15,12 @@ pub enum DetectionError {
 impl fmt::Display for DetectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCellSize => write!(f, "spatial-hash cell size must be finite and positive"),
-            Self::CellCoordinateOutOfRange => write!(f, "agent bounds exceed supported spatial-hash coordinates"),
+            Self::InvalidCellSize => {
+                write!(f, "spatial-hash cell size must be finite and positive")
+            }
+            Self::CellCoordinateOutOfRange => {
+                write!(f, "agent bounds exceed supported spatial-hash coordinates")
+            }
             Self::CellRangeOverflow => write!(f, "spatial-hash cell range overflow"),
         }
     }

@@ -34,11 +34,7 @@ impl std::error::Error for AgentError {}
 
 impl Agent {
     /// Construtor validado. Rejeita NaN, infinito e valores negativos.
-    pub fn try_new(
-        position: Vec2,
-        radius: f32,
-        inverse_mass: f32,
-    ) -> Result<Self, AgentError> {
+    pub fn try_new(position: Vec2, radius: f32, inverse_mass: f32) -> Result<Self, AgentError> {
         if !position.is_finite() {
             return Err(AgentError::NonFinitePosition);
         }

@@ -2,7 +2,7 @@ use std::fmt;
 
 use crate::core::World;
 
-use super::{CollisionDetector, DetectionError, CollisionPair};
+use super::{CollisionDetector, CollisionPair, DetectionError};
 
 /// Estatisticas locais do solver; nao incluem o custo de avaliar qualidade.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,7 +39,9 @@ impl fmt::Display for SolverError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Detection(error) => write!(f, "collision detection failed: {error}"),
-            Self::NonFiniteCorrection => write!(f, "collision correction produced a non-finite position"),
+            Self::NonFiniteCorrection => {
+                write!(f, "collision correction produced a non-finite position")
+            }
         }
     }
 }
@@ -192,8 +194,8 @@ fn correct_pair(world: &mut World, pair: CollisionPair) -> Result<bool, SolverEr
 mod tests {
     use glam::Vec2;
 
-    use crate::core::{Agent, World};
     use crate::collision::BruteForceDetector;
+    use crate::core::{Agent, World};
 
     use super::*;
 
@@ -237,7 +239,9 @@ mod tests {
             Agent::new(Vec2::ZERO, 2.0, 0.0),
             Agent::new(Vec2::new(1.0, 0.0), 2.0, 1.0),
         ]);
-        PositionalCorrectionSolver.solve(&mut world, &BruteForceDetector).unwrap();
+        PositionalCorrectionSolver
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(world.agents()[0].position, Vec2::ZERO);
         assert!((world.agents()[1].position.x - 4.0).abs() < 1e-5);
     }
@@ -248,13 +252,18 @@ mod tests {
             Agent::new(Vec2::ZERO, 1.0, 1.0),
             Agent::new(Vec2::ZERO, 1.0, 1.0),
         ]);
-        PositionalCorrectionSolver.solve(&mut world, &BruteForceDetector).unwrap();
+        PositionalCorrectionSolver
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(world.agents()[0].position, Vec2::new(-1.0, 0.0));
         assert_eq!(world.agents()[1].position, Vec2::new(1.0, 0.0));
     }
 
     #[test]
     fn pbd_rejects_zero_iterations() {
-        assert_eq!(PbdSolver::new(0).unwrap_err(), SolverConfigError::ZeroIterations);
+        assert_eq!(
+            PbdSolver::new(0).unwrap_err(),
+            SolverConfigError::ZeroIterations
+        );
     }
 }

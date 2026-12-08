@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::core::World;
 
-use super::{CollisionPair, CollisionDetector, DetectionError, detector::overlaps};
+use super::{CollisionDetector, CollisionPair, DetectionError, detector::overlaps};
 
 /// Broad phase por hash espacial com insercao do AABB completo de cada circulo.
 /// A filtragem circular exata e feita antes de retornar os pares.
@@ -51,10 +51,14 @@ impl CollisionDetector for SpatialHashDetector {
                 let mut cy = min_y;
                 loop {
                     cells.entry((cx, cy)).or_default().push(index);
-                    if cy == max_y { break; }
+                    if cy == max_y {
+                        break;
+                    }
                     cy = cy.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
                 }
-                if cx == max_x { break; }
+                if cx == max_x {
+                    break;
+                }
                 cx = cx.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
             }
         }
@@ -85,13 +89,16 @@ impl CollisionDetector for SpatialHashDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec2;
-    use crate::core::{Agent, World};
     use crate::collision::BruteForceDetector;
+    use crate::core::{Agent, World};
+    use glam::Vec2;
 
     fn assert_matches_reference(world: &World, cell_size: f32) {
         let expected = BruteForceDetector.detect(world).unwrap();
-        let actual = SpatialHashDetector::new(cell_size).unwrap().detect(world).unwrap();
+        let actual = SpatialHashDetector::new(cell_size)
+            .unwrap()
+            .detect(world)
+            .unwrap();
         assert_eq!(actual, expected);
     }
 
@@ -130,7 +137,13 @@ mod tests {
 
     #[test]
     fn rejects_invalid_cell_sizes() {
-        assert_eq!(SpatialHashDetector::new(0.0).unwrap_err(), DetectionError::InvalidCellSize);
-        assert_eq!(SpatialHashDetector::new(f32::NAN).unwrap_err(), DetectionError::InvalidCellSize);
+        assert_eq!(
+            SpatialHashDetector::new(0.0).unwrap_err(),
+            DetectionError::InvalidCellSize
+        );
+        assert_eq!(
+            SpatialHashDetector::new(f32::NAN).unwrap_err(),
+            DetectionError::InvalidCellSize
+        );
     }
 }

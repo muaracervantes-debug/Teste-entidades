@@ -7,7 +7,9 @@ pub struct CollisionPair {
 
 impl CollisionPair {
     pub fn new(a: usize, b: usize) -> Option<Self> {
-        if a == b { None } else if a < b {
+        if a == b {
+            None
+        } else if a < b {
             Some(Self { a, b })
         } else {
             Some(Self { a: b, b: a })
