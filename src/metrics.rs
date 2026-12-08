@@ -184,9 +184,13 @@ mod tests {
         ]);
         let mut final_world = initial.snapshot();
         final_world.agents_mut()[1].position.x = 4.0;
-        let metrics =
-            evaluate_quality_transition(&initial, &final_world, &BruteForceDetector, 0.001)
-                .unwrap();
+        let metrics = evaluate_quality_transition(
+            &initial,
+            &final_world,
+            &BruteForceDetector,
+            0.001,
+        )
+        .unwrap();
         assert_eq!(metrics.collision_pairs, 1);
         assert_eq!(metrics.remaining_overlaps, 0);
         assert_eq!(metrics.unresolved_pairs, 0);
