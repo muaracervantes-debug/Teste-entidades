@@ -467,6 +467,60 @@ mod tests {
         ])
     }
 
+    struct CountingDetector {
+        calls: std::cell::Cell<usize>,
+    }
+
+    impl CountingDetector {
+        fn new() -> Self { Self { calls: std::cell::Cell::new(0) } }
+    }
+
+    impl CollisionDetector for CountingDetector {
+        fn detect(&self, world: &World) -> Result<Vec<CollisionPair>, DetectionError> {
+            self.calls.set(self.calls.get() + 1);
+            BruteForceDetector.detect(world)
+        }
+    }
+
+    #[test]
+    fn relaxed_pbd_redetects_contacts_each_iteration() {
+        let detector = CountingDetector::new();
+        let mut world = World::new(vec![
+            Agent::new(Vec2::ZERO, 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
+        ]);
+        let stats = RelaxedPbdSolver::new(4, 0.5).unwrap().solve(&mut world, &detector).unwrap();
+        assert_eq!(detector.calls.get(), stats.iterations_executed);
+        assert_eq!(detector.calls.get(), 4);
+    }
+
+    #[test]
+    fn relaxation_one_matches_pbd_exactly() {
+        let mut pbd_world = World::new(vec![
+            Agent::new(Vec2::ZERO, 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
+        ]);
+        let mut relaxed_world = pbd_world.snapshot();
+        let pbd_stats = PbdSolver::new(4).unwrap().solve(&mut pbd_world, &BruteForceDetector).unwrap();
+        let relaxed_stats = RelaxedPbdSolver::new(4, 1.0).unwrap().solve(&mut relaxed_world, &BruteForceDetector).unwrap();
+        assert_eq!(relaxed_world, pbd_world);
+        assert_eq!(relaxed_stats, pbd_stats);
+    }
+
+    #[test]
+    fn greater_relaxation_reduces_more_penetration_in_isolated_pair() {
+        let mut remaining_penetrations = Vec::new();
+        for factor in [0.25, 0.5, 0.65, 1.0] {
+            let mut world = pair_world();
+            RelaxedPbdSolver::new(4, factor).unwrap().solve(&mut world, &BruteForceDetector).unwrap();
+            let distance = world.agents()[0].position.distance(world.agents()[1].position);
+            remaining_penetrations.push(4.0 - distance);
+        }
+        assert!(remaining_penetrations.windows(2).all(|pair| pair[0] > pair[1]));
+    }
+
     #[test]
     fn positional_solver_separates_overlapping_pair() {
         let mut world = pair_world();
