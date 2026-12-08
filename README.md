@@ -12,7 +12,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 - M5: tres cenarios estaticos reproduziveis implementados.
 - M6: avaliacao independente da qualidade pos-resolucao, com tolerancia configuravel.
 - M7 (primeira versao): benchmark headless reproduzivel, temporizacao separada e exportacao JSON.
-- M8 em andamento: fundacao do estado dinamico dos agentes (velocidade inicial validada). Integracao temporal e solver por impulsos serao etapas seguintes. Medicao de RSS real e comparacao paralela ainda nao implementadas.
+- M8 em andamento: estado dinamico dos agentes com velocidade inicial validada e integracao temporal explicita no mundo. `World::integrate(Timestep)` avanca agentes dinamicos, preserva estaticos e rejeita estados/resultados nao finitos sem atualizacao parcial. Solver por impulsos e aceleracao ainda serao etapas seguintes. Medicao de RSS real e comparacao paralela ainda nao implementadas.
 - Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
@@ -87,7 +87,7 @@ A primeira versao mede Spatial Hash com Positional Correction e PBD, em execucao
 
 ## Estrutura
 
-- `core/`: agentes, mundo, geracao deterministica e timestep.
+- `core/`: agentes, mundo, geracao deterministica, timestep e integracao temporal.
 - `collision/`: detectores, pares e solvers.
 - `scenarios.rs`: cenarios experimentais.
 - `metrics.rs`: avaliacao independente de qualidade.
