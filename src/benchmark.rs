@@ -123,7 +123,7 @@ pub struct BenchmarkCaseResult {
     pub detection: TimingSummary,
     /// Tempo do solver inclui as deteccoes internas que ele executar.
     pub resolution: TimingSummary,
-    /// Soma das amostras de deteccao e resolucao da mesma repeticao; nao e uma terceira execucao.
+    /// Tempo de parede do solver, incluindo deteccoes internas; nao soma a deteccao isolada.
     pub total_collision_processing: TimingSummary,
     /// Equivalente de processamento: 1000 / total_ms. Nao e FPS de renderizacao.
     pub processing_rate_fps_equivalent: f64,
