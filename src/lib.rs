@@ -2,6 +2,7 @@
 
 pub mod collision;
 pub mod core;
+pub mod metrics;
 pub mod scenarios;
 
 pub use collision::{
@@ -14,3 +15,4 @@ pub use core::{
     WorldBounds,
 };
 pub use scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
+pub use metrics::{evaluate_quality, MetricsError, QualityMetrics};
