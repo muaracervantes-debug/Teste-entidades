@@ -35,6 +35,12 @@ cargo run --release -- --benchmark
 cargo run --release -- --benchmark resultados.json
 ```
 
+### Iniciar benchmark no Windows
+
+Basta dar dois cliques em `Executar-Benchmark.bat), na pasta do projeto. O arquivo compila em modo release e executa o benchmark completo para 1.000, 10.000, 50.000 e 100.000 agentes. O resultado sera salvo como `benchmark-results.json` na mesma pasta. A janela permanece aberta ao final para mostrar o resultado ou eventuais erros.
+
+Requisito: Rust 1.87 ou superior instalado e disponivel no PATH (`cargo`).
+
 ## Deteccao de colisoes (M3)
 
 - `CollisionDetector`: contrato comum de deteccao.
