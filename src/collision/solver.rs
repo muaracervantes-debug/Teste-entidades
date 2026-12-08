@@ -169,8 +169,12 @@ impl RelaxedPbdSolver {
         Ok(Self { iterations, relaxation })
     }
 
-    pub fn iterations(&self) -> usize { self.iterations }
-    pub fn relaxation(&self) -> f32 { self.relaxation }
+    pub fn iterations(&self) -> usize {
+        self.iterations
+    }
+    pub fn relaxation(&self) -> f32 {
+        self.relaxation
+    }
 }
 
 impl CollisionSolver for RelaxedPbdSolver {
@@ -190,7 +194,9 @@ impl CollisionSolver for RelaxedPbdSolver {
                     stats.corrections_applied += 1;
                 }
             }
-            if no_contacts { break; }
+            if no_contacts {
+                break;
+            }
         }
         Ok(stats)
     }
@@ -458,15 +464,23 @@ mod tests {
         assert_eq!(stats.iterations_executed, 4);
         assert!(world.agents()[0].position.x > -1.0);
         assert!(world.agents()[1].position.x < 3.0);
-        let distance = world.agents()[0].position.distance(world.agents()[1].position);
+        let distance = world.agents()[0]
+            .position
+            .distance(world.agents()[1].position);
         assert!(distance > 2.0 && distance < 4.0);
     }
 
     #[test]
     fn relaxed_pbd_rejects_invalid_configuration() {
-        assert_eq!(RelaxedPbdSolver::new(0, 0.5).unwrap_err(), SolverConfigError::ZeroIterations);
+        assert_eq!(
+            RelaxedPbdSolver::new(0, 0.5).unwrap_err(),
+            SolverConfigError::ZeroIterations
+        );
         for relaxation in [0.0, -0.1, 1.1, f32::NAN, f32::INFINITY] {
-            assert_eq!(RelaxedPbdSolver::new(4, relaxation).unwrap_err(), SolverConfigError::InvalidRelaxation);
+            assert_eq!(
+                RelaxedPbdSolver::new(4, relaxation).unwrap_err(),
+                SolverConfigError::InvalidRelaxation
+            );
         }
     }
 
