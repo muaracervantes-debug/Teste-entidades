@@ -47,7 +47,7 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 - `PbdSolver`: refaz a deteccao a cada iteracao.
 - Ambos distribuem o deslocamento conforme a massa inversa; agentes com massa inversa zero sao estaticos.
 - Centros coincidentes usam direcao deterministica.
-- O solver de impulsos baseado em velocidades ainda nao foi implementado.
+- `ImpulseSolver`: aplica impulso normal com coeficiente de restituicao configuravel e impulso tangencial limitado pelo atrito de Coulomb. Atua somente em contatos que se aproximam; nao corrige penetracao posicional.
 
 ## Cenarios (M5)
 
