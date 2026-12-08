@@ -112,6 +112,10 @@ pub struct BenchmarkCaseResult {
     pub agent_count: usize,
     pub detector: String,
     pub solver: String,
+    /// Numero de iteracoes configuradas; None para o controle sem solver.
+    pub solver_iterations: Option<usize>,
+    /// Fator de relaxamento; presente somente para RelaxedPBD.
+    pub relaxation_factor: Option<f32>,
     pub warmup_runs: usize,
     pub repetitions: usize,
     /// Estimativa do armazenamento contiguo dos agentes; nao representa RSS do processo.
@@ -261,6 +265,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 agent_count,
                 detector: "SpatialHash".to_owned(),
                 solver: solver_name.to_owned(),
+                solver_iterations: solver_iterations(solver_name, config),
+                relaxation_factor: (solver_name == "RelaxedPBD").then_some(config.relaxation),
                 warmup_runs: config.warmup_runs,
                 repetitions: config.repetitions,
                 estimated_agent_storage_bytes: agent_count
@@ -284,7 +290,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     }
 
     Ok(BenchmarkReport {
-        format_version: 2,
+        format_version: 3,
         methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one pass; RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; remaining_overlaps and unresolved_pairs describe the final state. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
         results,
     })
@@ -369,6 +375,20 @@ fn process_memory_usage() -> Option<ProcessMemoryUsage> {
     None
 }
 
+fn solver_iterations(solver: &str, config: &BenchmarkConfig) -> Option<usize> {
+    match solver {
+        "NoCollision" => None,
+        "PositionalCorrection" => Some(1),
+        "PBD_1" => Some(1),
+        "PBD_2" => Some(2),
+        "PBD_4" => Some(4),
+        "HardBody_4" => Some(4),
+        "HardBody_8" => Some(8),
+        "RelaxedPBD" => Some(config.pbd_iterations),
+        _ => None,
+    }
+}
+
 fn scenario_name(scenario: ScenarioKind) -> &'static str {
     match scenario {
         ScenarioKind::InitialOverlap => "InitialOverlap",
@@ -409,6 +429,7 @@ mod tests {
             ..BenchmarkConfig::default()
         };
         let report = run_benchmark(&config).unwrap();
+        assert_eq!(report.format_version, 3);
         assert_eq!(report.results.len(), 8);
         let names: Vec<_> = report
             .results
@@ -437,6 +458,26 @@ mod tests {
         );
         for result in report.results {
             assert_eq!(result.agent_count, 32);
+            match result.solver.as_str() {
+                "NoCollision" => {
+                    assert_eq!(result.solver_iterations, None);
+                    assert_eq!(result.relaxation_factor, None);
+                }
+                "PositionalCorrection" => {
+                    assert_eq!(result.solver_iterations, Some(1));
+                    assert_eq!(result.relaxation_factor, None);
+                }
+                "PBD_1" => assert_eq!(result.solver_iterations, Some(1)),
+                "PBD_2" => assert_eq!(result.solver_iterations, Some(2)),
+                "PBD_4" => assert_eq!(result.solver_iterations, Some(4)),
+                "HardBody_4" => assert_eq!(result.solver_iterations, Some(4)),
+                "HardBody_8" => assert_eq!(result.solver_iterations, Some(8)),
+                "RelaxedPBD" => {
+                    assert_eq!(result.solver_iterations, Some(4));
+                    assert_eq!(result.relaxation_factor, Some(0.65));
+                }
+                _ => panic!("unexpected solver: {}", result.solver),
+            }
             assert_eq!(result.detection.samples_ms.len(), 2);
             assert_eq!(result.resolution.samples_ms.len(), 2);
             assert!(result.processing_rate_fps_equivalent >= 0.0);
