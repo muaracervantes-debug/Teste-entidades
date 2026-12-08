@@ -29,8 +29,13 @@ impl fmt::Display for MetricsError {
         match self {
             Self::Detection(error) => write!(f, "quality evaluation detection failed: {error}"),
             Self::InvalidPairIndex => write!(f, "detector returned an invalid pair index"),
-            Self::InvalidTolerance => write!(f, "penetration tolerance must be finite and non-negative"),
-            Self::NonFiniteGeometry => write!(f, "world contains non-finite collision geometry or metric overflow"),
+            Self::InvalidTolerance => {
+                write!(f, "penetration tolerance must be finite and non-negative")
+            }
+            Self::NonFiniteGeometry => write!(
+                f,
+                "world contains non-finite collision geometry or metric overflow"
+            ),
         }
     }
 }
@@ -91,7 +96,11 @@ pub fn evaluate_quality_with_tolerance(
     Ok(QualityMetrics {
         collision_pairs: count,
         unresolved_pairs: unresolved,
-        mean_penetration: if count == 0 { 0.0 } else { total / count as f64 },
+        mean_penetration: if count == 0 {
+            0.0
+        } else {
+            total / count as f64
+        },
         max_penetration: maximum,
     })
 }
