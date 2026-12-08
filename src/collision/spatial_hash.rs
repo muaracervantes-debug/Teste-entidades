@@ -115,7 +115,7 @@ mod tests {
         use crate::core::{UniformWorldConfig, WorldBounds};
         for seed in 0..12 {
             let config = UniformWorldConfig {
-                count: 180,
+                agent_count: 180,
                 radius: 3.5,
                 inverse_mass: 1.0,
                 bounds: WorldBounds::new(Vec2::splat(-250.0), Vec2::splat(250.0)).unwrap(),
