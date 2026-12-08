@@ -12,7 +12,7 @@ pub use benchmark::{
 };
 pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
-    HardBodySolver, ImpulseSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
+    HardBodySolver, ImpulseSolver, JacobiPositionalCorrectionSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
     SolverConfigError, SolverError, SolverStats, SpatialHashDetector,
 };
 pub use core::{
