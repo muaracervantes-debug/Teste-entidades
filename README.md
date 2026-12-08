@@ -10,9 +10,10 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 
 - M1-M4: nucleo, geracao deterministica, detectores e solvers posicionais implementados.
 - M5: tres cenarios estaticos reproduziveis implementados.
-- M6 (parcial): avaliacao independente da qualidade pos-resolucao implementada.
-- Benchmark automatizado, dinamica temporal e relatorios ainda nao implementados.
-- Nenhuma tecnica foi declarada vencedora; nao ha resultados de benchmark validados.
+- M6: avaliacao independente da qualidade pos-resolucao, com tolerancia configuravel.
+- M7 (primeira versao): benchmark headless reproduzivel, temporizacao separada e exportacao JSON.
+- Dinamica temporal, medicao de RSS real e comparacao paralela ainda nao implementadas.
+- Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
 
@@ -24,6 +25,10 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 cargo build --release
 cargo test
 cargo run --release
+# Benchmark completo (1k, 10k, 50k e 100k agentes)
+cargo run --release -- --benchmark
+# Caminho de saida opcional
+cargo run --release -- --benchmark resultados.json
 ```
 
 ## Deteccao de colisoes (M3)
@@ -54,16 +59,22 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 
 `ScenarioConfig` compartilha populacao, limites, raio, massa inversa e seed. Pressao de contato e gargalo dinamicos exigem velocidade e dinamica temporal, ainda ausentes do modelo.
 
-## Metricas (M6 — parcial)
+## Metricas e benchmark (M6-M7)
 
-`evaluate_quality` calcula, fora da janela cronometrada do solver:
+`evaluate_quality` e `evaluate_quality_with_tolerance` calculam, fora da janela cronometrada, quantidade de pares em colisao, pares nao resolvidos, penetracao media e maxima. A tolerancia e finita, nao negativa e configuravel.
 
-- quantidade de pares em colisao;
-- quantidade de pares nao resolvidos (igual a quantidade de pares retornados pelo detector);
-- penetracao media;
-- penetracao maxima.
+O modulo `benchmark` fornece `BenchmarkConfig`, `run_benchmark` e estruturas serializaveis de resultado. O comando headless:
 
-A funcao recebe um detector independente. Use spatial hash para avaliar populacoes grandes e mantenha brute force como referencia em populacoes pequenas. O custo da avaliacao nao deve ser somado ao tempo do solver. Medicao de tempo, memoria, percentis e execucao automatizada pertencem a etapa de benchmark, ainda pendente.
+```powershell
+cargo run --release -- --benchmark
+cargo run --release -- --benchmark resultados.json
+```
+
+A configuracao padrao executa populacoes de 1.000, 10.000, 50.000 e 100.000 agentes, com uma rodada de aquecimento e cinco repeticoes. Cada repeticao de solver comeca de uma copia identica do estado inicial. A deteccao e cronometrada separadamente; o tempo de resolucao inclui as deteccoes internas realizadas pelo solver. O custo de avaliacao da qualidade fica fora das janelas cronometradas.
+
+O JSON registra amostras, media, p50, p95, p99, minimo, maximo, pares detectados e nao resolvidos, penetracao media/maxima e taxa equivalente de processamento (`1000 / tempo_ms`). Essa taxa nao e FPS de renderizacao. A memoria reportada e somente uma estimativa do armazenamento contiguo dos agentes (`size_of::<Agent>() * quantidade`), nao o RSS real do processo.
+
+A primeira versao mede Spatial Hash com Positional Correction e PBD, em execucao single-thread. Brute force permanece como referencia de validacao em populacoes pequenas; nao e executado automaticamente para 100 mil agentes devido ao custo O(n²). Para resultados comparaveis, executar em build release, na mesma maquina e sem carga concorrente significativa.
 
 ## Principios metodologicos
 
