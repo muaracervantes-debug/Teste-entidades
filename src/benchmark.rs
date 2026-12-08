@@ -165,6 +165,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
             std::hint::black_box(pairs);
             detection_samples.push(elapsed);
         }
+        let detection_samples_raw = detection_samples.clone();
         let detection_summary = summarize(detection_samples);
 
         for (solver_name, solver) in solvers {
@@ -183,7 +184,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
                 std::hint::black_box(stats);
                 resolution_samples.push(elapsed);
-                total_samples.push(detection_summary.samples_ms[resolution_samples.len() - 1] + elapsed);
+                total_samples.push(detection_samples_raw[resolution_samples.len() - 1] + elapsed);
                 final_world = working_world;
             }
 
