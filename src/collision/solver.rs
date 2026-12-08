@@ -506,6 +506,23 @@ mod tests {
     }
 
     #[test]
+    fn hard_body_repeats_the_initial_contact_set_for_configured_iterations() {
+        let mut world = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+        ]);
+        let stats = HardBodySolver::new(4)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
+
+        assert_eq!(stats.iterations_executed, 2);
+        assert_eq!(stats.contacts_processed, 2);
+        assert_eq!(stats.corrections_applied, 1);
+        assert!((world.agents()[1].position.x - world.agents()[0].position.x - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
     fn relaxed_pbd_reduces_penetration_with_partial_corrections() {
         let mut world = pair_world();
         let solver = RelaxedPbdSolver::new(4, 0.5).unwrap();
