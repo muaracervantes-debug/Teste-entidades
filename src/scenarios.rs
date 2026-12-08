@@ -36,10 +36,16 @@ impl fmt::Display for ScenarioError {
         match self {
             Self::Generation(error) => write!(f, "scenario generation failed: {error}"),
             Self::InvalidRadiusForOverlap => {
-                write!(f, "initial-overlap scenario requires a positive finite radius")
+                write!(
+                    f,
+                    "initial-overlap scenario requires a positive finite radius"
+                )
             }
             Self::ScenarioDoesNotFit => {
-                write!(f, "initial-overlap cluster does not fit inside world bounds")
+                write!(
+                    f,
+                    "initial-overlap cluster does not fit inside world bounds"
+                )
             }
         }
     }
@@ -69,10 +75,8 @@ impl ScenarioKind {
             Self::HighDensity => {
                 let center = (config.bounds.min + config.bounds.max) * 0.5;
                 let quarter_extent = (config.bounds.max - config.bounds.min) * 0.25;
-                let dense_bounds = WorldBounds::new(
-                    center - quarter_extent,
-                    center + quarter_extent,
-                )?;
+                let dense_bounds =
+                    WorldBounds::new(center - quarter_extent, center + quarter_extent)?;
 
                 Ok(World::uniform(UniformWorldConfig {
                     agent_count: config.agent_count,
@@ -154,7 +158,12 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(first.len(), 16);
-        assert!(first.agents()[0].position.distance(first.agents()[1].position) < 4.0);
+        assert!(
+            first.agents()[0]
+                .position
+                .distance(first.agents()[1].position)
+                < 4.0
+        );
     }
 
     #[test]
@@ -170,7 +179,9 @@ mod tests {
 
     #[test]
     fn uniform_distribution_uses_the_full_world_bounds() {
-        let world = ScenarioKind::UniformDistribution.generate(config(512)).unwrap();
+        let world = ScenarioKind::UniformDistribution
+            .generate(config(512))
+            .unwrap();
 
         assert_eq!(world.len(), 512);
         assert!(world.agents().iter().any(|a| a.position.x < 25.0));
