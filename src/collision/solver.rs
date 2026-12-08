@@ -120,6 +120,7 @@ impl CollisionSolver for PbdSolver {
             let contacts = detector.detect(world)?;
             stats.iterations_executed += 1;
             stats.contacts_processed += contacts.len();
+            let no_contacts = contacts.is_empty();
             let mut corrections = 0;
             for pair in contacts {
                 if correct_pair(world, pair)? {
@@ -127,7 +128,7 @@ impl CollisionSolver for PbdSolver {
                 }
             }
             stats.corrections_applied += corrections;
-            if contacts.is_empty() {
+            if no_contacts {
                 break;
             }
         }
