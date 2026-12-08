@@ -259,7 +259,6 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     })
 }
 
-
 #[derive(Debug, Clone, Copy)]
 struct ProcessMemoryUsage {
     current_bytes: u64,
@@ -327,13 +326,7 @@ fn process_memory_usage() -> Option<ProcessMemoryUsage> {
     };
     let counters_size = counters.cb;
     // SAFETY: handle is the current process and counters points to a correctly sized struct.
-    let ok = unsafe {
-        GetProcessMemoryInfo(
-            GetCurrentProcess(),
-            &mut counters,
-            counters_size,
-        )
-    };
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters_size) };
     (ok != 0).then_some(ProcessMemoryUsage {
         current_bytes: counters.working_set_size as u64,
         peak_bytes: counters.peak_working_set_size as u64,
