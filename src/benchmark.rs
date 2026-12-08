@@ -99,6 +99,8 @@ pub struct TimingSummary {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BenchmarkQuality {
     pub collision_pairs: usize,
+    pub remaining_overlaps: usize,
+    pub overlapping_agents: usize,
     pub unresolved_pairs: usize,
     pub mean_penetration: f64,
     pub max_penetration: f64,
