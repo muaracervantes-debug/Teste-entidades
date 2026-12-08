@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverError,
-    SpatialHashDetector,
+    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
+    SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
@@ -22,6 +22,7 @@ pub struct BenchmarkConfig {
     pub cell_size: f32,
     pub penetration_tolerance: f64,
     pub pbd_iterations: usize,
+    pub relaxation: f32,
 }
 
 impl Default for BenchmarkConfig {
@@ -35,6 +36,7 @@ impl Default for BenchmarkConfig {
             cell_size: 10.0,
             penetration_tolerance: 0.001,
             pbd_iterations: 4,
+            relaxation: 0.65,
         }
     }
 }
@@ -115,7 +117,7 @@ pub struct BenchmarkCaseResult {
     pub detection: TimingSummary,
     /// Tempo do solver inclui as deteccoes internas que ele executar.
     pub resolution: TimingSummary,
-    /// Soma pareada de detection + resolution; nao e uma terceira execucao.
+    /// Soma das amostras de deteccao e resolucao da mesma repeticao; nao e uma terceira execucao.
     pub total_collision_processing: TimingSummary,
     /// Equivalente de processamento: 1000 / total_ms. Nao e FPS de renderizacao.
     pub processing_rate_fps_equivalent: f64,
@@ -137,6 +139,9 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
         || !config.penetration_tolerance.is_finite()
         || config.penetration_tolerance < 0.0
         || config.pbd_iterations == 0
+        || !config.relaxation.is_finite()
+        || !(0.0..=1.0).contains(&config.relaxation)
+        || config.relaxation == 0.0
     {
         return Err(BenchmarkError::InvalidConfiguration);
     }
@@ -145,8 +150,13 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     let positional = PositionalCorrectionSolver;
     let pbd =
         PbdSolver::new(config.pbd_iterations).map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let solvers: [(&str, &dyn CollisionSolver); 2] =
-        [("PositionalCorrection", &positional), ("PBD", &pbd)];
+    let relaxed_pbd = RelaxedPbdSolver::new(config.pbd_iterations, config.relaxation)
+        .map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let solvers: [(&str, &dyn CollisionSolver); 3] = [
+        ("PositionalCorrection", &positional),
+        ("PBD", &pbd),
+        ("RelaxedPBD", &relaxed_pbd),
+    ];
     let mut results = Vec::new();
 
     for &agent_count in &config.populations {
@@ -162,21 +172,19 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
         };
         let initial = config.scenario.generate(scenario_config)?;
 
-        let mut detection_samples = Vec::with_capacity(config.repetitions);
-        for _ in 0..config.warmup_runs {
-            std::hint::black_box(detector.detect(&initial)?);
-        }
-        for _ in 0..config.repetitions {
-            let start = Instant::now();
-            let pairs = detector.detect(&initial)?;
-            let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
-            std::hint::black_box(pairs);
-            detection_samples.push(elapsed);
-        }
-        let detection_samples_raw = detection_samples.clone();
-        let detection_summary = summarize(detection_samples);
-
         for (solver_name, solver) in solvers {
+            let mut detection_samples = Vec::with_capacity(config.repetitions);
+            for _ in 0..config.warmup_runs {
+                std::hint::black_box(detector.detect(&initial)?);
+            }
+            for _ in 0..config.repetitions {
+                let start = Instant::now();
+                let pairs = detector.detect(&initial)?;
+                let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
+                std::hint::black_box(pairs);
+                detection_samples.push(elapsed);
+            }
+
             for _ in 0..config.warmup_runs {
                 let mut warmup_world = initial.snapshot();
                 std::hint::black_box(solver.solve(&mut warmup_world, &detector)?);
@@ -185,17 +193,18 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
             let mut resolution_samples = Vec::with_capacity(config.repetitions);
             let mut total_samples = Vec::with_capacity(config.repetitions);
             let mut final_world = initial.snapshot();
-            for _ in 0..config.repetitions {
+            for repetition in 0..config.repetitions {
                 let mut working_world = initial.snapshot();
                 let start = Instant::now();
                 let stats = solver.solve(&mut working_world, &detector)?;
                 let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
                 std::hint::black_box(stats);
                 resolution_samples.push(elapsed);
-                total_samples.push(detection_samples_raw[resolution_samples.len() - 1] + elapsed);
+                total_samples.push(detection_samples[repetition] + elapsed);
                 final_world = working_world;
             }
 
+            let detection_summary = summarize(detection_samples);
             // A avaliacao de qualidade e deliberadamente executada fora das janelas cronometradas.
             let quality = evaluate_quality_with_tolerance(
                 &final_world,
@@ -235,7 +244,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
 
     Ok(BenchmarkReport {
         format_version: 1,
-        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. Detection and solver timings are separate; solver timing includes its internal detection calls. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Processing-rate equivalent is not rendered FPS. Memory is estimated agent storage, not process RSS.".to_owned(),
+        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. For each solver, detection and solver timings are measured in separate windows and paired by repetition for total_collision_processing; solver timing includes its internal detection calls. Percentiles use nearest-rank ceil((n-1)*p); with five samples p95 and p99 are the maximum. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Includes PositionalCorrection, PBD and RelaxedPBD; ImpulseSolver is excluded because this positional-quality benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory is estimated agent storage, not process RSS.".to_owned(),
         results,
     })
 }
@@ -280,7 +289,7 @@ mod tests {
             ..BenchmarkConfig::default()
         };
         let report = run_benchmark(&config).unwrap();
-        assert_eq!(report.results.len(), 2);
+        assert_eq!(report.results.len(), 3);
         for result in report.results {
             assert_eq!(result.agent_count, 32);
             assert_eq!(result.detection.samples_ms.len(), 2);
