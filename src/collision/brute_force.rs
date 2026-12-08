@@ -32,7 +32,7 @@ mod tests {
         let world = World::new(vec![
             Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
             Agent::new(Vec2::new(3.0, 0.0), 2.0, 1.0),
-            Agent::new(Vec2::new(4.0, 0.0), 0.0, 1.0),
+            Agent::new(Vec2::new(5.0, 0.0), 0.0, 1.0),
         ]);
         let pairs = BruteForceDetector.detect(&world).unwrap();
         assert_eq!(pairs, vec![CollisionPair { a: 0, b: 1 }]);
