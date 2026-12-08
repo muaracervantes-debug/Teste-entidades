@@ -1,4 +1,5 @@
 use std::fmt;
+
 use crate::collision::{CollisionDetector, CollisionPair, DetectionError};
 use crate::core::World;
 
@@ -18,6 +19,7 @@ pub enum MetricsError {
     InvalidPairIndex,
     NonFiniteGeometry,
 }
+
 impl fmt::Display for MetricsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -27,9 +29,13 @@ impl fmt::Display for MetricsError {
         }
     }
 }
+
 impl std::error::Error for MetricsError {}
+
 impl From<DetectionError> for MetricsError {
-    fn from(value: DetectionError) -> Self { Self::Detection(value) }
+    fn from(value: DetectionError) -> Self {
+        Self::Detection(value)
+    }
 }
 
 /// Avalia contatos remanescentes com um detector independente do solver.
@@ -56,7 +62,11 @@ pub fn evaluate_quality(
     Ok(QualityMetrics {
         collision_pairs: count,
         unresolved_pairs: count,
-        mean_penetration: if count == 0 { 0.0 } else { total / count as f64 },
+        mean_penetration: if count == 0 {
+            0.0
+        } else {
+            total / count as f64
+        },
         max_penetration: maximum,
     })
 }
