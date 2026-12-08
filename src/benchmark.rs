@@ -4,10 +4,9 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverConfigError,
-    SolverError, SpatialHashDetector,
+    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverError, SpatialHashDetector,
 };
-use crate::core::{Agent, World, WorldBounds};
+use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
 use crate::scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
 use glam::Vec2;
