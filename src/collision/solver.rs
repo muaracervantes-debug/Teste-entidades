@@ -24,7 +24,9 @@ impl fmt::Display for SolverConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ZeroIterations => write!(f, "PBD iteration count must be greater than zero"),
-            Self::InvalidRestitution => write!(f, "restitution must be finite and between zero and one"),
+            Self::InvalidRestitution => {
+                write!(f, "restitution must be finite and between zero and one")
+            }
             Self::InvalidFriction => write!(f, "friction must be finite and non-negative"),
         }
     }
@@ -198,7 +200,6 @@ fn correct_pair(world: &mut World, pair: CollisionPair) -> Result<bool, SolverEr
     Ok(true)
 }
 
-
 /// Solver de velocidade baseado em impulsos normais e atrito de Coulomb.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImpulseSolver {
@@ -215,11 +216,18 @@ impl ImpulseSolver {
         if !friction.is_finite() || friction < 0.0 {
             return Err(SolverConfigError::InvalidFriction);
         }
-        Ok(Self { restitution, friction })
+        Ok(Self {
+            restitution,
+            friction,
+        })
     }
 
-    pub fn restitution(&self) -> f32 { self.restitution }
-    pub fn friction(&self) -> f32 { self.friction }
+    pub fn restitution(&self) -> f32 {
+        self.restitution
+    }
+    pub fn friction(&self) -> f32 {
+        self.friction
+    }
 }
 
 impl CollisionSolver for ImpulseSolver {
@@ -256,21 +264,45 @@ fn apply_contact_impulse(
     let inv_a = f64::from(a.inverse_mass);
     let inv_b = f64::from(b.inverse_mass);
     let inv_sum = inv_a + inv_b;
-    if inv_sum <= 0.0 { return Ok(false); }
+    if inv_sum <= 0.0 {
+        return Ok(false);
+    }
 
     let dx = f64::from(b.position.x) - f64::from(a.position.x);
     let dy = f64::from(b.position.y) - f64::from(a.position.y);
     let distance = (dx * dx + dy * dy).sqrt();
-    let (nx, ny) = if distance > 0.0 { (dx / distance, dy / distance) } else { (1.0, 0.0) };
+    let (nx, ny) = if distance > 0.0 {
+        (dx / distance, dy / distance)
+    } else {
+        (1.0, 0.0)
+    };
 
-    let avx = if inv_a == 0.0 { 0.0 } else { f64::from(a.velocity.x) };
-    let avy = if inv_a == 0.0 { 0.0 } else { f64::from(a.velocity.y) };
-    let bvx = if inv_b == 0.0 { 0.0 } else { f64::from(b.velocity.x) };
-    let bvy = if inv_b == 0.0 { 0.0 } else { f64::from(b.velocity.y) };
+    let avx = if inv_a == 0.0 {
+        0.0
+    } else {
+        f64::from(a.velocity.x)
+    };
+    let avy = if inv_a == 0.0 {
+        0.0
+    } else {
+        f64::from(a.velocity.y)
+    };
+    let bvx = if inv_b == 0.0 {
+        0.0
+    } else {
+        f64::from(b.velocity.x)
+    };
+    let bvy = if inv_b == 0.0 {
+        0.0
+    } else {
+        f64::from(b.velocity.y)
+    };
     let rvx = bvx - avx;
     let rvy = bvy - avy;
     let normal_speed = rvx * nx + rvy * ny;
-    if normal_speed >= 0.0 { return Ok(false); }
+    if normal_speed >= 0.0 {
+        return Ok(false);
+    }
 
     let normal_impulse = -(1.0 + f64::from(restitution)) * normal_speed / inv_sum;
     let tangent_x = rvx - normal_speed * nx;
@@ -299,8 +331,12 @@ fn apply_contact_impulse(
     if !next_a.is_finite() || !next_b.is_finite() {
         return Err(SolverError::NonFiniteImpulse);
     }
-    if inv_a > 0.0 { a.velocity = next_a; }
-    if inv_b > 0.0 { b.velocity = next_b; }
+    if inv_a > 0.0 {
+        a.velocity = next_a;
+    }
+    if inv_b > 0.0 {
+        b.velocity = next_b;
+    }
     Ok(true)
 }
 
@@ -384,15 +420,16 @@ mod tests {
         assert_eq!(world.agents()[1].position, Vec2::new(1.0, 0.0));
     }
 
-
     #[test]
     fn impulse_solver_applies_elastic_normal_impulse() {
         let mut world = World::new(vec![
             Agent::new_with_velocity(Vec2::new(-0.5, 0.0), Vec2::X, 1.0, 1.0),
             Agent::new_with_velocity(Vec2::new(0.5, 0.0), -Vec2::X, 1.0, 1.0),
         ]);
-        let stats = ImpulseSolver::new(1.0, 0.0).unwrap()
-            .solve(&mut world, &BruteForceDetector).unwrap();
+        let stats = ImpulseSolver::new(1.0, 0.0)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(stats.contacts_processed, 1);
         assert_eq!(stats.corrections_applied, 1);
         assert!((world.agents()[0].velocity.x + 1.0).abs() < 1e-5);
@@ -406,8 +443,10 @@ mod tests {
             Agent::new_with_velocity(Vec2::new(0.5, 0.0), Vec2::X, 1.0, 1.0),
         ]);
         let before = world.clone();
-        ImpulseSolver::new(0.5, 0.3).unwrap()
-            .solve(&mut world, &BruteForceDetector).unwrap();
+        ImpulseSolver::new(0.5, 0.3)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(world, before);
     }
 
@@ -417,16 +456,24 @@ mod tests {
             Agent::new_with_velocity(Vec2::ZERO, Vec2::new(8.0, 0.0), 1.0, 0.0),
             Agent::new_with_velocity(Vec2::new(1.0, 0.0), -Vec2::X, 1.0, 1.0),
         ]);
-        ImpulseSolver::new(0.0, 0.0).unwrap()
-            .solve(&mut world, &BruteForceDetector).unwrap();
+        ImpulseSolver::new(0.0, 0.0)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(world.agents()[0].velocity, Vec2::new(8.0, 0.0));
         assert!(world.agents()[1].velocity.x > 0.0);
     }
 
     #[test]
     fn impulse_solver_rejects_invalid_material_parameters() {
-        assert_eq!(ImpulseSolver::new(f32::NAN, 0.0).unwrap_err(), SolverConfigError::InvalidRestitution);
-        assert_eq!(ImpulseSolver::new(0.5, -1.0).unwrap_err(), SolverConfigError::InvalidFriction);
+        assert_eq!(
+            ImpulseSolver::new(f32::NAN, 0.0).unwrap_err(),
+            SolverConfigError::InvalidRestitution
+        );
+        assert_eq!(
+            ImpulseSolver::new(0.5, -1.0).unwrap_err(),
+            SolverConfigError::InvalidFriction
+        );
     }
 
     #[test]
