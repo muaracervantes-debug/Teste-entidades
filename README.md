@@ -15,7 +15,8 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 - M8: estado dinamico dos agentes com velocidade inicial validada e integracao temporal explicita no mundo. `World::integrate(Timestep)` avanca agentes dinamicos, preserva estaticos e rejeita estados/resultados nao finitos sem atualizacao parcial.
 - M9: solver baseado em impulsos com restituicao e atrito de Coulomb, validado pelo CI.
 - M10: cenario dinamico deterministico `HeadOnCollision`, com duas fileiras de agentes em movimento oposto.
-- M11 em andamento: solver `RelaxedPbdSolver`, com relaxamento configuravel e testes de convergencia e determinismo.
+- M11: solver `RelaxedPbdSolver`, com relaxamento configuravel e testes de convergencia e determinismo.
+- M12: auditoria do benchmark; amostras de deteccao e resolucao pareadas por repeticao, inclusao do RelaxedPBD e metodologia de percentis explicitada.
 - Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
@@ -75,11 +76,11 @@ cargo run --release -- --benchmark
 cargo run --release -- --benchmark resultados.json
 ```
 
-A configuracao padrao executa populacoes de 1.000, 10.000, 50.000 e 100.000 agentes, com uma rodada de aquecimento e cinco repeticoes. Cada repeticao de solver comeca de uma copia identica do estado inicial. A deteccao e cronometrada separadamente; o tempo de resolucao inclui as deteccoes internas realizadas pelo solver. O custo de avaliacao da qualidade fica fora das janelas cronometradas.
+A configuracao padrao executa populacoes de 1.000, 10.000, 50.000 e 100.000 agentes, com uma rodada de aquecimento e cinco repeticoes. Cada repeticao de solver comeca de uma copia identica do estado inicial. A deteccao e cronometrada separadamente para cada solver e suas amostras sao pareadas por indice com as amostras de resolucao; o tempo de resolucao inclui as deteccoes internas realizadas pelo solver. Sao comparados `PositionalCorrection`, `PBD` e `RelaxedPBD` (quatro iteracoes, relaxamento 0,65 por padrao). `ImpulseSolver` nao faz parte desta comparacao posicional: sua avaliacao requer uma metodologia temporal com integracao e metricas de velocidade. O custo de avaliacao da qualidade fica fora das janelas cronometradas.
 
-O JSON registra amostras, media, p50, p95, p99, minimo, maximo, pares detectados e nao resolvidos, penetracao media/maxima e taxa equivalente de processamento (`1000 / tempo_ms`). Essa taxa nao e FPS de renderizacao. A memoria reportada e somente uma estimativa do armazenamento contiguo dos agentes (`size_of::<Agent>() * quantidade`), nao o RSS real do processo.
+O JSON registra amostras, media, p50, p95, p99, minimo, maximo. Percentis usam o indice `ceil((n - 1) * p)` sobre amostras ordenadas; com cinco amostras, p95 e p99 correspondem ao maximo. pares detectados e nao resolvidos, penetracao media/maxima e taxa equivalente de processamento (`1000 / tempo_ms`). Essa taxa nao e FPS de renderizacao. A memoria reportada e somente uma estimativa do armazenamento contiguo dos agentes (`size_of::<Agent>() * quantidade`), nao o RSS real do processo.
 
-A primeira versao mede Spatial Hash com Positional Correction e PBD, em execucao single-thread. Brute force permanece como referencia de validacao em populacoes pequenas; nao e executado automaticamente para 100 mil agentes devido ao custo O(n²). Para resultados comparaveis, executar em build release, na mesma maquina e sem carga concorrente significativa.
+A versao atual mede Spatial Hash com Positional Correction, PBD e RelaxedPBD, em execucao single-thread. Brute force permanece como referencia de validacao em populacoes pequenas; nao e executado automaticamente para 100 mil agentes devido ao custo O(n²). Para resultados comparaveis, executar em build release, na mesma maquina e sem carga concorrente significativa.
 
 ## Principios metodologicos
 
