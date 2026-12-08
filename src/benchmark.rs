@@ -405,6 +405,25 @@ mod tests {
         };
         let report = run_benchmark(&config).unwrap();
         assert_eq!(report.results.len(), 8);
+        let names: Vec<_> = report.results.iter().map(|result| result.solver.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "NoCollision",
+                "PositionalCorrection",
+                "PBD_1",
+                "PBD_2",
+                "PBD_4",
+                "HardBody_4",
+                "HardBody_8",
+                "RelaxedPBD",
+            ]
+        );
+        assert!(report.results[0]
+            .detection
+            .samples_ms
+            .iter()
+            .all(|sample| *sample == 0.0));
         for result in report.results {
             assert_eq!(result.agent_count, 32);
             assert_eq!(result.detection.samples_ms.len(), 2);
