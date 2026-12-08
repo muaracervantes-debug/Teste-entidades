@@ -2,7 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use collision_lab::{
-    BenchmarkConfig, Timestep, UniformWorldConfig, World, WorldBounds, run_benchmark,
+    BenchmarkConfig, BenchmarkReport, ScenarioKind, Timestep, UniformWorldConfig, World,
+    WorldBounds, run_benchmark,
 };
 use glam::Vec2;
 
@@ -13,12 +14,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .next()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("benchmark-results.json"));
-        let config = BenchmarkConfig::default();
+        let base_config = BenchmarkConfig::default();
+        let scenarios = [
+            ScenarioKind::InitialOverlap,
+            ScenarioKind::HighDensity,
+            ScenarioKind::UniformDistribution,
+        ];
         println!(
-            "Executando benchmark: populacoes {:?}, {} repeticoes",
-            config.populations, config.repetitions
+            "Executando benchmark: populacoes {:?}, {} repeticoes, {} cenarios",
+            base_config.populations,
+            base_config.repetitions,
+            scenarios.len()
         );
-        let report = run_benchmark(&config)?;
+        let mut report = BenchmarkReport {
+            format_version: 3,
+            methodology: "Matriz de cenarios estaticos: InitialOverlap, HighDensity e UniformDistribution. HeadOnCollision foi excluido desta matriz posicional porque representa um caso dinamico destinado a testes com integracao temporal e solver de impulsos. ".to_owned(),
+            results: Vec::new(),
+        };
+        for scenario in scenarios {
+            println!("Cenario: {scenario:?}");
+            let config = BenchmarkConfig {
+                scenario,
+                ..base_config.clone()
+            };
+            let scenario_report = run_benchmark(&config)?;
+            report.results.extend(scenario_report.results);
+        }
         let json = serde_json::to_string_pretty(&report)?;
         fs::write(&output, json)?;
         println!("Relatorio JSON salvo em: {}", output.display());
