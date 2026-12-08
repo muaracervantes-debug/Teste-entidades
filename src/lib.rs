@@ -11,7 +11,7 @@ pub use benchmark::{
     TimingSummary, run_benchmark,
 };
 pub use collision::{
-    BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
+    BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError, HardBodySolver,
     ImpulseSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverConfigError,
     SolverError, SolverStats, SpatialHashDetector,
 };
