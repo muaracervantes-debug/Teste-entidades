@@ -12,6 +12,8 @@ pub enum ScenarioKind {
     HighDensity,
     /// Populacao distribuida uniformemente por todo o mundo.
     UniformDistribution,
+    /// Duas fileiras de agentes dinamicos que se deslocam uma contra a outra.
+    HeadOnCollision,
 }
 
 /// Parametros comuns para gerar um cenario reproduzivel.
@@ -29,6 +31,7 @@ pub enum ScenarioError {
     Generation(GenerationError),
     InvalidRadiusForOverlap,
     ScenarioDoesNotFit,
+    DynamicScenarioDoesNotFit,
 }
 
 impl fmt::Display for ScenarioError {
@@ -87,6 +90,7 @@ impl ScenarioKind {
                 })?)
             }
             Self::InitialOverlap => generate_initial_overlap(config),
+            Self::HeadOnCollision => generate_head_on_collision(config),
         }
     }
 }
@@ -129,6 +133,55 @@ fn generate_initial_overlap(config: ScenarioConfig) -> Result<World, ScenarioErr
         let y = center_y - half_height + row as f64 * spacing;
         agents.push(crate::core::Agent::new(
             Vec2::new(x as f32, y as f32),
+            config.radius,
+            config.inverse_mass,
+        ));
+    }
+
+    Ok(World::new(agents))
+}
+
+
+fn generate_head_on_collision(config: ScenarioConfig) -> Result<World, ScenarioError> {
+    if !config.radius.is_finite() || config.radius <= 0.0 {
+        return Err(ScenarioError::InvalidRadiusForOverlap);
+    }
+    if !config.inverse_mass.is_finite() || config.inverse_mass <= 0.0 {
+        return Err(ScenarioError::Generation(GenerationError::InvalidInverseMass));
+    }
+    if config.agent_count == 0 {
+        return Ok(World::default());
+    }
+
+    let width = f64::from(config.bounds.max.x) - f64::from(config.bounds.min.x);
+    let height = f64::from(config.bounds.max.y) - f64::from(config.bounds.min.y);
+    let rows = config.agent_count.div_ceil(2);
+    let spacing = f64::from(config.radius) * 2.5;
+    let half_height = (rows.saturating_sub(1) as f64) * spacing * 0.5;
+    let radius = f64::from(config.radius);
+    if width < radius * 4.0 || half_height + radius > height * 0.5 {
+        return Err(ScenarioError::DynamicScenarioDoesNotFit);
+    }
+
+    let min_x = f64::from(config.bounds.min.x);
+    let min_y = f64::from(config.bounds.min.y);
+    let center_y = (min_y + f64::from(config.bounds.max.y)) * 0.5;
+    let left_x = min_x + width * 0.25;
+    let right_x = min_x + width * 0.75;
+    let speed = (width * 0.1) as f32;
+    let mut agents = Vec::with_capacity(config.agent_count);
+
+    for index in 0..config.agent_count {
+        let row = index / 2;
+        let y = center_y - half_height + row as f64 * spacing;
+        let (x, velocity_x) = if index % 2 == 0 {
+            (left_x, speed)
+        } else {
+            (right_x, -speed)
+        };
+        agents.push(crate::core::Agent::new_with_velocity(
+            Vec2::new(x as f32, y as f32),
+            Vec2::new(velocity_x, 0.0),
             config.radius,
             config.inverse_mass,
         ));
@@ -202,6 +255,29 @@ mod tests {
         assert_eq!(
             ScenarioKind::InitialOverlap.generate(too_small),
             Err(ScenarioError::ScenarioDoesNotFit)
+        );
+    }
+
+
+    #[test]
+    fn head_on_scenario_has_opposing_velocities_and_is_reproducible() {
+        let first = ScenarioKind::HeadOnCollision.generate(config(8)).unwrap();
+        let second = ScenarioKind::HeadOnCollision.generate(config(8)).unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 8);
+        assert!(first.agents()[0].velocity.x > 0.0);
+        assert!(first.agents()[1].velocity.x < 0.0);
+        assert_eq!(first.agents()[0].velocity.y, 0.0);
+    }
+
+    #[test]
+    fn head_on_scenario_rejects_world_that_is_too_small() {
+        let mut too_small = config(100);
+        too_small.bounds = WorldBounds::new(Vec2::ZERO, Vec2::splat(5.0)).unwrap();
+        assert_eq!(
+            ScenarioKind::HeadOnCollision.generate(too_small),
+            Err(ScenarioError::DynamicScenarioDoesNotFit)
         );
     }
 
