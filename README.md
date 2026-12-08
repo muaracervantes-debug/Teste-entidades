@@ -14,7 +14,8 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 - M7 (primeira versao): benchmark headless reproduzivel, temporizacao separada e exportacao JSON.
 - M8: estado dinamico dos agentes com velocidade inicial validada e integracao temporal explicita no mundo. `World::integrate(Timestep)` avanca agentes dinamicos, preserva estaticos e rejeita estados/resultados nao finitos sem atualizacao parcial.
 - M9: solver baseado em impulsos com restituicao e atrito de Coulomb, validado pelo CI.
-- M10 em andamento: cenario dinamico deterministico `HeadOnCollision`, com duas fileiras de agentes em movimento oposto.
+- M10: cenario dinamico deterministico `HeadOnCollision`, com duas fileiras de agentes em movimento oposto.
+- M11 em andamento: solver `RelaxedPbdSolver`, com relaxamento configuravel e testes de convergencia e determinismo.
 - Nenhuma tecnica foi declarada vencedora; resultados precisam ser coletados em execucao release no hardware-alvo.
 
 ## Requisitos e comandos
@@ -47,6 +48,7 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 
 - `PositionalCorrectionSolver`: uma passagem sobre os contatos detectados no inicio.
 - `PbdSolver`: refaz a deteccao a cada iteracao.
+- `RelaxedPbdSolver`: PBD iterativo com fator de relaxamento configuravel em `(0, 1]`, limitando o deslocamento aplicado por contato em cada iteracao.
 - Ambos distribuem o deslocamento conforme a massa inversa; agentes com massa inversa zero sao estaticos.
 - Centros coincidentes usam direcao deterministica.
 - `ImpulseSolver`: aplica impulso normal com coeficiente de restituicao configuravel e impulso tangencial limitado pelo atrito de Coulomb. Atua somente em contatos que se aproximam; nao corrige penetracao posicional.
