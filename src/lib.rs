@@ -2,6 +2,7 @@
 
 pub mod collision;
 pub mod core;
+pub mod scenarios;
 
 pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
@@ -12,3 +13,4 @@ pub use core::{
     Agent, AgentError, GenerationError, Timestep, TimestepError, UniformWorldConfig, World,
     WorldBounds,
 };
+pub use scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
