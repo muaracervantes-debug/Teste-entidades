@@ -166,7 +166,10 @@ impl RelaxedPbdSolver {
         if !relaxation.is_finite() || !(0.0..=1.0).contains(&relaxation) || relaxation == 0.0 {
             return Err(SolverConfigError::InvalidRelaxation);
         }
-        Ok(Self { iterations, relaxation })
+        Ok(Self {
+            iterations,
+            relaxation,
+        })
     }
 
     pub fn iterations(&self) -> usize {
