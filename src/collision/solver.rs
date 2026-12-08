@@ -102,6 +102,104 @@ impl CollisionSolver for PositionalCorrectionSolver {
     }
 }
 
+
+/// Jacobi-style positional correction.
+///
+/// Cada iteracao calcula todas as correcoes a partir do mesmo snapshot e aplica
+/// o deslocamento acumulado simultaneamente, sem depender da ordem dos contatos.
+#[derive(Debug, Clone, Copy)]
+pub struct JacobiPositionalCorrectionSolver {
+    iterations: usize,
+}
+
+impl JacobiPositionalCorrectionSolver {
+    pub fn new(iterations: usize) -> Result<Self, SolverConfigError> {
+        if iterations == 0 {
+            return Err(SolverConfigError::ZeroIterations);
+        }
+        Ok(Self { iterations })
+    }
+
+    pub fn iterations(&self) -> usize {
+        self.iterations
+    }
+}
+
+impl CollisionSolver for JacobiPositionalCorrectionSolver {
+    fn solve(
+        &self,
+        world: &mut World,
+        detector: &dyn CollisionDetector,
+    ) -> Result<SolverStats, SolverError> {
+        let mut stats = SolverStats::default();
+        for _ in 0..self.iterations {
+            let contacts = detector.detect(world)?;
+            stats.iterations_executed += 1;
+            stats.contacts_processed += contacts.len();
+            if contacts.is_empty() {
+                break;
+            }
+
+            let agents = world.agents();
+            let snapshot: Vec<_> = agents
+                .iter()
+                .map(|agent| (agent.position, agent.radius, f64::from(agent.inverse_mass)))
+                .collect();
+            let mut accumulated = vec![[0.0_f64; 2]; agents.len()];
+
+            for pair in contacts {
+                let (position_a, radius_a, inverse_a) = snapshot[pair.a];
+                let (position_b, radius_b, inverse_b) = snapshot[pair.b];
+                let inverse_sum = inverse_a + inverse_b;
+                if inverse_sum <= 0.0 {
+                    continue;
+                }
+
+                let dx = f64::from(position_b.x) - f64::from(position_a.x);
+                let dy = f64::from(position_b.y) - f64::from(position_a.y);
+                let radius_sum = f64::from(radius_a) + f64::from(radius_b);
+                let distance_squared = dx * dx + dy * dy;
+                if distance_squared >= radius_sum * radius_sum {
+                    continue;
+                }
+
+                let distance = distance_squared.sqrt();
+                let (normal_x, normal_y) = if distance > 0.0 {
+                    (dx / distance, dy / distance)
+                } else {
+                    (1.0, 0.0)
+                };
+                let magnitude = (radius_sum - distance) / inverse_sum;
+                let correction_x = normal_x * magnitude;
+                let correction_y = normal_y * magnitude;
+
+                accumulated[pair.a][0] -= correction_x * inverse_a;
+                accumulated[pair.a][1] -= correction_y * inverse_a;
+                accumulated[pair.b][0] += correction_x * inverse_b;
+                accumulated[pair.b][1] += correction_y * inverse_b;
+            }
+
+            let mut corrections = 0;
+            for (agent, displacement) in world.agents_mut().iter_mut().zip(accumulated) {
+                if displacement[0] == 0.0 && displacement[1] == 0.0 {
+                    continue;
+                }
+                let next = glam::Vec2::new(
+                    (f64::from(agent.position.x) + displacement[0]) as f32,
+                    (f64::from(agent.position.y) + displacement[1]) as f32,
+                );
+                if !next.is_finite() {
+                    return Err(SolverError::NonFiniteCorrection);
+                }
+                agent.position = next;
+                corrections += 1;
+            }
+            stats.corrections_applied += corrections;
+        }
+        Ok(stats)
+    }
+}
+
 /// Position Based Dynamics com quantidade configuravel de iteracoes.
 /// A deteccao e refeita a cada iteracao para incluir contatos criados ou removidos
 /// pelas correcoes anteriores.
@@ -748,4 +846,64 @@ mod tests {
             SolverConfigError::ZeroIterations
         );
     }
+    #[test]
+    fn jacobi_solver_applies_isolated_pair_correction_simultaneously() {
+        let mut world = pair_world();
+        let stats = JacobiPositionalCorrectionSolver::new(1)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
+        assert_eq!(stats.iterations_executed, 1);
+        assert_eq!(stats.contacts_processed, 1);
+        assert_eq!(stats.corrections_applied, 2);
+        assert!((world.agents()[1].position.x - world.agents()[0].position.x - 4.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn jacobi_solver_is_independent_of_contact_order() {
+        struct ReversedDetector;
+        impl CollisionDetector for ReversedDetector {
+            fn detect(&self, world: &World) -> Result<Vec<CollisionPair>, DetectionError> {
+                let mut pairs = BruteForceDetector.detect(world)?;
+                pairs.reverse();
+                Ok(pairs)
+            }
+        }
+        let initial = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(6.0, 0.0), 2.0, 1.0),
+        ]);
+        let mut forward = initial.snapshot();
+        let mut reversed = initial.snapshot();
+        JacobiPositionalCorrectionSolver::new(2)
+            .unwrap()
+            .solve(&mut forward, &BruteForceDetector)
+            .unwrap();
+        JacobiPositionalCorrectionSolver::new(2)
+            .unwrap()
+            .solve(&mut reversed, &ReversedDetector)
+            .unwrap();
+        assert_eq!(forward, reversed);
+    }
+
+    #[test]
+    fn jacobi_solver_preserves_static_agents_and_rejects_zero_iterations() {
+        assert_eq!(
+            JacobiPositionalCorrectionSolver::new(0).unwrap_err(),
+            SolverConfigError::ZeroIterations
+        );
+        let mut world = World::new(vec![
+            Agent::new(Vec2::ZERO, 2.0, 0.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+        ]);
+        JacobiPositionalCorrectionSolver::new(1)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
+        assert_eq!(world.agents()[0].position, Vec2::ZERO);
+        assert!((world.agents()[1].position.x - 4.0).abs() < 1e-5);
+    }
+
 }
