@@ -325,12 +325,13 @@ fn process_memory_usage() -> Option<ProcessMemoryUsage> {
         peak_pagefile_usage: 0,
         private_usage: 0,
     };
+    let counters_size = counters.cb;
     // SAFETY: handle is the current process and counters points to a correctly sized struct.
     let ok = unsafe {
         GetProcessMemoryInfo(
             GetCurrentProcess(),
             &mut counters,
-            counters.cb,
+            counters_size,
         )
     };
     (ok != 0).then_some(ProcessMemoryUsage {
