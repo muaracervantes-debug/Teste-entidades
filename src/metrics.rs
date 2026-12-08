@@ -4,6 +4,9 @@ use crate::collision::{CollisionDetector, CollisionPair, DetectionError};
 use crate::core::World;
 
 /// Medidas de qualidade calculadas fora da janela cronometrada do solver.
+///
+/// `collision_pairs` conta os pares retornados pelo detector.
+/// `unresolved_pairs` conta somente pares cuja penetracao excede a tolerancia.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct QualityMetrics {
     pub collision_pairs: usize,
@@ -17,6 +20,7 @@ pub struct QualityMetrics {
 pub enum MetricsError {
     Detection(DetectionError),
     InvalidPairIndex,
+    InvalidTolerance,
     NonFiniteGeometry,
 }
 
@@ -24,8 +28,9 @@ impl fmt::Display for MetricsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Detection(error) => write!(f, "quality evaluation detection failed: {error}"),
-            Self::InvalidPairIndex => write!(f, "detector returned an out-of-range pair index"),
-            Self::NonFiniteGeometry => write!(f, "world contains non-finite collision geometry"),
+            Self::InvalidPairIndex => write!(f, "detector returned an invalid pair index"),
+            Self::InvalidTolerance => write!(f, "penetration tolerance must be finite and non-negative"),
+            Self::NonFiniteGeometry => write!(f, "world contains non-finite collision geometry or metric overflow"),
         }
     }
 }
@@ -38,40 +43,63 @@ impl From<DetectionError> for MetricsError {
     }
 }
 
-/// Avalia contatos remanescentes com um detector independente do solver.
+/// Avalia qualidade usando tolerancia zero: qualquer penetracao positiva e pendente.
+///
 /// Para benchmarks grandes, use SpatialHashDetector; valide-o contra brute force
 /// em populacoes pequenas. O tempo desta funcao nao deve entrar no tempo do solver.
 pub fn evaluate_quality(
     world: &World,
     detector: &dyn CollisionDetector,
 ) -> Result<QualityMetrics, MetricsError> {
+    evaluate_quality_with_tolerance(world, detector, 0.0)
+}
+
+/// Avalia contatos remanescentes. Um par e considerado nao resolvido quando sua
+/// penetracao e estritamente maior que `tolerance`.
+pub fn evaluate_quality_with_tolerance(
+    world: &World,
+    detector: &dyn CollisionDetector,
+    tolerance: f64,
+) -> Result<QualityMetrics, MetricsError> {
+    if !tolerance.is_finite() || tolerance < 0.0 {
+        return Err(MetricsError::InvalidTolerance);
+    }
     for agent in world.agents() {
         if !agent.position.is_finite() || !agent.radius.is_finite() || agent.radius < 0.0 {
             return Err(MetricsError::NonFiniteGeometry);
         }
     }
+
     let pairs = detector.detect(world)?;
     let mut total = 0.0_f64;
     let mut maximum = 0.0_f64;
+    let mut unresolved = 0;
+
     for pair in &pairs {
         let penetration = pair_penetration(world, *pair)?;
         total += penetration;
+        if !total.is_finite() {
+            return Err(MetricsError::NonFiniteGeometry);
+        }
         maximum = maximum.max(penetration);
+        if penetration > tolerance {
+            unresolved += 1;
+        }
     }
+
     let count = pairs.len();
     Ok(QualityMetrics {
         collision_pairs: count,
-        unresolved_pairs: count,
-        mean_penetration: if count == 0 {
-            0.0
-        } else {
-            total / count as f64
-        },
+        unresolved_pairs: unresolved,
+        mean_penetration: if count == 0 { 0.0 } else { total / count as f64 },
         max_penetration: maximum,
     })
 }
 
 fn pair_penetration(world: &World, pair: CollisionPair) -> Result<f64, MetricsError> {
+    if pair.a >= pair.b {
+        return Err(MetricsError::InvalidPairIndex);
+    }
     let agents = world.agents();
     let (Some(a), Some(b)) = (agents.get(pair.a), agents.get(pair.b)) else {
         return Err(MetricsError::InvalidPairIndex);
@@ -105,6 +133,32 @@ mod tests {
         assert_eq!(metrics.unresolved_pairs, 1);
         assert!((metrics.mean_penetration - 2.0).abs() < 1e-9);
         assert!((metrics.max_penetration - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unresolved_pairs_respect_penetration_tolerance() {
+        let world = World::new(vec![
+            Agent::new(Vec2::ZERO, 1.0, 1.0),
+            Agent::new(Vec2::new(1.5, 0.0), 1.0, 1.0),
+            Agent::new(Vec2::new(3.4, 0.0), 1.0, 1.0),
+        ]);
+        let metrics = evaluate_quality_with_tolerance(&world, &BruteForceDetector, 0.2).unwrap();
+        assert_eq!(metrics.collision_pairs, 2);
+        assert_eq!(metrics.unresolved_pairs, 1);
+        assert!((metrics.mean_penetration - 0.3).abs() < 1e-6);
+        assert!((metrics.max_penetration - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rejects_invalid_tolerance() {
+        assert_eq!(
+            evaluate_quality_with_tolerance(&World::default(), &BruteForceDetector, f64::NAN),
+            Err(MetricsError::InvalidTolerance)
+        );
+        assert_eq!(
+            evaluate_quality_with_tolerance(&World::default(), &BruteForceDetector, -0.1),
+            Err(MetricsError::InvalidTolerance)
+        );
     }
 
     #[test]
