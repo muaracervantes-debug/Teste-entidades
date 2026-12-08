@@ -14,5 +14,7 @@ pub use core::{
     Agent, AgentError, GenerationError, Timestep, TimestepError, UniformWorldConfig, World,
     WorldBounds,
 };
-pub use metrics::{MetricsError, QualityMetrics, evaluate_quality};
+pub use metrics::{
+    evaluate_quality, evaluate_quality_with_tolerance, MetricsError, QualityMetrics,
+};
 pub use scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
