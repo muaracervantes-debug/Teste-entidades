@@ -123,7 +123,7 @@ pub struct BenchmarkCaseResult {
     pub detection: TimingSummary,
     /// Tempo do solver inclui as deteccoes internas que ele executar.
     pub resolution: TimingSummary,
-    /// Soma das amostras de deteccao e resolucao da mesma repeticao; nao e uma terceira execucao.
+    /// Tempo de parede do solver, incluindo deteccoes internas; nao soma a deteccao isolada.
     pub total_collision_processing: TimingSummary,
     /// Equivalente de processamento: 1000 / total_ms. Nao e FPS de renderizacao.
     pub processing_rate_fps_equivalent: f64,
@@ -197,6 +197,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
             seed: config.seed,
         };
         let initial = config.scenario.generate(scenario_config)?;
+        // Mede a carga de contatos uma vez, fora de todas as janelas cronometradas.
+        let initial_collision_pairs = detector.detect(&initial)?.len();
 
         for (solver_name, solver) in solvers {
             let mut detection_samples = Vec::with_capacity(config.repetitions);
@@ -230,17 +232,20 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
                 std::hint::black_box(stats);
                 resolution_samples.push(elapsed);
-                total_samples.push(detection_samples[repetition] + elapsed);
+                // O solver ja inclui suas deteccoes internas; nao somar uma deteccao
+                // isolada aqui, pois isso duplicaria parte do trabalho medido.
+                total_samples.push(elapsed);
                 final_world = working_world;
             }
 
             let detection_summary = summarize(detection_samples);
             // A avaliacao de qualidade e deliberadamente executada fora das janelas cronometradas.
-            let quality = evaluate_quality_with_tolerance(
+            let mut quality = evaluate_quality_with_tolerance(
                 &final_world,
                 &detector,
                 config.penetration_tolerance,
             )?;
+            quality.collision_pairs = initial_collision_pairs;
             let resolution = summarize(resolution_samples);
             let total = summarize(total_samples);
             let rate = if total.mean_ms > 0.0 {
@@ -279,8 +284,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     }
 
     Ok(BenchmarkReport {
-        format_version: 1,
-        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one pass; RelaxedPBD remains configurable. Detection and solver timings are separate and paired by repetition; solver timing includes internal detections. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
+        format_version: 2,
+        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one pass; RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; remaining_overlaps and unresolved_pairs describe the final state. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
         results,
     })
 }
