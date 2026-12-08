@@ -50,6 +50,9 @@ impl fmt::Display for ScenarioError {
                     "initial-overlap cluster does not fit inside world bounds"
                 )
             }
+            Self::DynamicScenarioDoesNotFit => {
+                write!(f, "head-on scenario does not fit inside world bounds")
+            }
         }
     }
 }
