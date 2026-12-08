@@ -1,10 +1,15 @@
 //! Collision Lab: nucleo independente de simulacao 2D.
 
+pub mod benchmark;
 pub mod collision;
 pub mod core;
 pub mod metrics;
 pub mod scenarios;
 
+pub use benchmark::{
+    BenchmarkCaseResult, BenchmarkConfig, BenchmarkError, BenchmarkQuality, BenchmarkReport,
+    TimingSummary, run_benchmark,
+};
 pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
     PbdSolver, PositionalCorrectionSolver, SolverConfigError, SolverError, SolverStats,
