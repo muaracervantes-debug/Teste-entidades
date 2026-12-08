@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, HardBodySolver, PbdSolver, PositionalCorrectionSolver,
+    CollisionDetector, CollisionSolver, HardBodySolver, JacobiPositionalCorrectionSolver, PbdSolver, PositionalCorrectionSolver,
     RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
@@ -170,6 +170,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     let detector = SpatialHashDetector::new(config.cell_size)?;
     let no_collision = NoCollisionSolver;
     let positional = PositionalCorrectionSolver;
+    let jacobi = JacobiPositionalCorrectionSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_1 = PbdSolver::new(1).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_2 = PbdSolver::new(2).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_4 = PbdSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
@@ -177,9 +178,10 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     let hard_body_8 = HardBodySolver::new(8).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let relaxed_pbd = RelaxedPbdSolver::new(config.pbd_iterations, config.relaxation)
         .map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let solvers: [(&str, &dyn CollisionSolver); 8] = [
+    let solvers: [(&str, &dyn CollisionSolver); 9] = [
         ("NoCollision", &no_collision),
         ("PositionalCorrection", &positional),
+        ("JacobiPositionalCorrection_4", &jacobi),
         ("PBD_1", &pbd_1),
         ("PBD_2", &pbd_2),
         ("PBD_4", &pbd_4),
@@ -290,8 +292,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     }
 
     Ok(BenchmarkReport {
-        format_version: 3,
-        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one pass; RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; remaining_overlaps and unresolved_pairs describe the final state. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
+        format_version: 4,
+        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) detect once and iterate over that fixed contact list. PositionalCorrection performs one sequential pass. JacobiPositionalCorrection_4 performs four snapshot-based simultaneous correction iterations. RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; remaining_overlaps and unresolved_pairs describe the final state. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
         results,
     })
 }
@@ -379,6 +381,7 @@ fn solver_iterations(solver: &str, config: &BenchmarkConfig) -> Option<usize> {
     match solver {
         "NoCollision" => None,
         "PositionalCorrection" => Some(1),
+        "JacobiPositionalCorrection_4" => Some(4),
         "PBD_1" => Some(1),
         "PBD_2" => Some(2),
         "PBD_4" => Some(4),
@@ -429,8 +432,8 @@ mod tests {
             ..BenchmarkConfig::default()
         };
         let report = run_benchmark(&config).unwrap();
-        assert_eq!(report.format_version, 3);
-        assert_eq!(report.results.len(), 8);
+        assert_eq!(report.format_version, 4);
+        assert_eq!(report.results.len(), 9);
         let names: Vec<_> = report
             .results
             .iter()
@@ -441,6 +444,7 @@ mod tests {
             [
                 "NoCollision",
                 "PositionalCorrection",
+                "JacobiPositionalCorrection_4",
                 "PBD_1",
                 "PBD_2",
                 "PBD_4",
@@ -467,6 +471,7 @@ mod tests {
                     assert_eq!(result.solver_iterations, Some(1));
                     assert_eq!(result.relaxation_factor, None);
                 }
+                "JacobiPositionalCorrection_4" => { assert_eq!(result.solver_iterations, Some(4)); assert_eq!(result.relaxation_factor, None); }
                 "PBD_1" => assert_eq!(result.solver_iterations, Some(1)),
                 "PBD_2" => assert_eq!(result.solver_iterations, Some(2)),
                 "PBD_4" => assert_eq!(result.solver_iterations, Some(4)),
