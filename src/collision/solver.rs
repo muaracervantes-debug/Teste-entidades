@@ -16,6 +16,7 @@ pub struct SolverStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolverConfigError {
     ZeroIterations,
+    InvalidRelaxation,
     InvalidRestitution,
     InvalidFriction,
 }
@@ -24,6 +25,7 @@ impl fmt::Display for SolverConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ZeroIterations => write!(f, "PBD iteration count must be greater than zero"),
+            Self::InvalidRelaxation => write!(f, "relaxation must be finite and in (0, 1]"),
             Self::InvalidRestitution => {
                 write!(f, "restitution must be finite and between zero and one")
             }
@@ -148,9 +150,63 @@ impl CollisionSolver for PbdSolver {
     }
 }
 
+/// Position Based Dynamics com relaxamento configuravel.
+/// O fator em (0, 1] limita cada deslocamento para favorecer convergencia suave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelaxedPbdSolver {
+    iterations: usize,
+    relaxation: f32,
+}
+
+impl RelaxedPbdSolver {
+    pub fn new(iterations: usize, relaxation: f32) -> Result<Self, SolverConfigError> {
+        if iterations == 0 {
+            return Err(SolverConfigError::ZeroIterations);
+        }
+        if !relaxation.is_finite() || !(0.0..=1.0).contains(&relaxation) || relaxation == 0.0 {
+            return Err(SolverConfigError::InvalidRelaxation);
+        }
+        Ok(Self { iterations, relaxation })
+    }
+
+    pub fn iterations(&self) -> usize { self.iterations }
+    pub fn relaxation(&self) -> f32 { self.relaxation }
+}
+
+impl CollisionSolver for RelaxedPbdSolver {
+    fn solve(
+        &self,
+        world: &mut World,
+        detector: &dyn CollisionDetector,
+    ) -> Result<SolverStats, SolverError> {
+        let mut stats = SolverStats::default();
+        for _ in 0..self.iterations {
+            let contacts = detector.detect(world)?;
+            stats.iterations_executed += 1;
+            stats.contacts_processed += contacts.len();
+            let no_contacts = contacts.is_empty();
+            for pair in contacts {
+                if correct_pair_with_relaxation(world, pair, f64::from(self.relaxation))? {
+                    stats.corrections_applied += 1;
+                }
+            }
+            if no_contacts { break; }
+        }
+        Ok(stats)
+    }
+}
+
 /// Resolve um par com distribuicao ponderada pela massa inversa.
 /// Retorna false quando ambos os agentes sao estaticos ou nao ha penetracao.
 fn correct_pair(world: &mut World, pair: CollisionPair) -> Result<bool, SolverError> {
+    correct_pair_with_relaxation(world, pair, 1.0)
+}
+
+fn correct_pair_with_relaxation(
+    world: &mut World,
+    pair: CollisionPair,
+    relaxation: f64,
+) -> Result<bool, SolverError> {
     let agents = world.agents_mut();
     let (left, right) = agents.split_at_mut(pair.b);
     let a = &mut left[pair.a];
@@ -179,7 +235,7 @@ fn correct_pair(world: &mut World, pair: CollisionPair) -> Result<bool, SolverEr
         (1.0, 0.0)
     };
     let penetration = radius_sum - distance;
-    let magnitude = penetration / total_inverse_mass;
+    let magnitude = penetration * relaxation / total_inverse_mass;
     let correction_x = normal_x * magnitude;
     let correction_y = normal_y * magnitude;
 
@@ -392,6 +448,36 @@ mod tests {
             penetration < 2.0,
             "PBD should reduce the initial penetration: {penetration}"
         );
+    }
+
+    #[test]
+    fn relaxed_pbd_reduces_penetration_with_partial_corrections() {
+        let mut world = pair_world();
+        let solver = RelaxedPbdSolver::new(4, 0.5).unwrap();
+        let stats = solver.solve(&mut world, &BruteForceDetector).unwrap();
+        assert_eq!(stats.iterations_executed, 4);
+        assert!(world.agents()[0].position.x > -1.0);
+        assert!(world.agents()[1].position.x < 3.0);
+        let distance = world.agents()[0].position.distance(world.agents()[1].position);
+        assert!(distance > 2.0 && distance < 4.0);
+    }
+
+    #[test]
+    fn relaxed_pbd_rejects_invalid_configuration() {
+        assert_eq!(RelaxedPbdSolver::new(0, 0.5).unwrap_err(), SolverConfigError::ZeroIterations);
+        for relaxation in [0.0, -0.1, 1.1, f32::NAN, f32::INFINITY] {
+            assert_eq!(RelaxedPbdSolver::new(4, relaxation).unwrap_err(), SolverConfigError::InvalidRelaxation);
+        }
+    }
+
+    #[test]
+    fn relaxed_pbd_is_deterministic() {
+        let solver = RelaxedPbdSolver::new(6, 0.65).unwrap();
+        let mut first = pair_world();
+        let mut second = pair_world();
+        solver.solve(&mut first, &BruteForceDetector).unwrap();
+        solver.solve(&mut second, &BruteForceDetector).unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]
