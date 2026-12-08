@@ -238,7 +238,10 @@ mod tests {
         let b = &world.agents()[remaining_contacts[0].b];
         let distance = a.position.distance(b.position);
         let penetration = a.radius + b.radius - distance;
-        assert!(penetration < 2.0, "PBD should reduce the initial penetration: {penetration}");
+        assert!(
+            penetration < 2.0,
+            "PBD should reduce the initial penetration: {penetration}"
+        );
     }
 
     #[test]
