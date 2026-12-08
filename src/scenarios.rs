@@ -144,13 +144,14 @@ fn generate_initial_overlap(config: ScenarioConfig) -> Result<World, ScenarioErr
     Ok(World::new(agents))
 }
 
-
 fn generate_head_on_collision(config: ScenarioConfig) -> Result<World, ScenarioError> {
     if !config.radius.is_finite() || config.radius <= 0.0 {
         return Err(ScenarioError::InvalidRadiusForOverlap);
     }
     if !config.inverse_mass.is_finite() || config.inverse_mass <= 0.0 {
-        return Err(ScenarioError::Generation(GenerationError::InvalidInverseMass));
+        return Err(ScenarioError::Generation(
+            GenerationError::InvalidInverseMass,
+        ));
     }
     if config.agent_count == 0 {
         return Ok(World::default());
@@ -260,7 +261,6 @@ mod tests {
             Err(ScenarioError::ScenarioDoesNotFit)
         );
     }
-
 
     #[test]
     fn head_on_scenario_has_opposing_velocities_and_is_reproducible() {
