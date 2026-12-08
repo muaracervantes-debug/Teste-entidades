@@ -300,6 +300,30 @@ mod tests {
     }
 
     #[test]
+    fn timing_summary_uses_documented_ordered_sample_index() {
+        let summary = summarize(vec![5.0, 1.0, 4.0, 2.0, 3.0]);
+        assert_eq!(summary.samples_ms, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(summary.mean_ms, 3.0);
+        assert_eq!(summary.p50_ms, 3.0);
+        assert_eq!(summary.p95_ms, 5.0);
+        assert_eq!(summary.p99_ms, 5.0);
+    }
+
+    #[test]
+    fn rejects_invalid_relaxation_configuration() {
+        for relaxation in [0.0, -0.1, 1.1, f32::NAN, f32::INFINITY] {
+            let config = BenchmarkConfig {
+                relaxation,
+                ..BenchmarkConfig::default()
+            };
+            assert_eq!(
+                run_benchmark(&config).unwrap_err(),
+                BenchmarkError::InvalidConfiguration
+            );
+        }
+    }
+
+    #[test]
     fn rejects_invalid_benchmark_configuration() {
         let config = BenchmarkConfig {
             repetitions: 0,
