@@ -1,0 +1,284 @@
+use std::fmt;
+use std::time::Instant;
+
+use serde::Serialize;
+
+use crate::collision::{
+    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverConfigError,
+    SolverError, SpatialHashDetector,
+};
+use crate::core::{Agent, World, WorldBounds};
+use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
+use crate::scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
+use glam::Vec2;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BenchmarkConfig {
+    pub populations: Vec<usize>,
+    pub scenario: ScenarioKind,
+    pub seed: u64,
+    pub warmup_runs: usize,
+    pub repetitions: usize,
+    pub cell_size: f32,
+    pub penetration_tolerance: f64,
+    pub pbd_iterations: usize,
+}
+
+impl Default for BenchmarkConfig {
+    fn default() -> Self {
+        Self {
+            populations: vec![1_000, 10_000, 50_000, 100_000],
+            scenario: ScenarioKind::UniformDistribution,
+            seed: 12_345,
+            warmup_runs: 1,
+            repetitions: 5,
+            cell_size: 10.0,
+            penetration_tolerance: 0.001,
+            pbd_iterations: 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchmarkError {
+    InvalidConfiguration,
+    Scenario(ScenarioError),
+    Detection(crate::collision::DetectionError),
+    Solver(SolverError),
+    Metrics(MetricsError),
+}
+
+impl fmt::Display for BenchmarkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidConfiguration => write!(f, "invalid benchmark configuration"),
+            Self::Scenario(error) => write!(f, "scenario generation failed: {error}"),
+            Self::Detection(error) => write!(f, "benchmark detection failed: {error}"),
+            Self::Solver(error) => write!(f, "benchmark solver failed: {error}"),
+            Self::Metrics(error) => write!(f, "benchmark quality evaluation failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BenchmarkError {}
+
+impl From<ScenarioError> for BenchmarkError {
+    fn from(value: ScenarioError) -> Self { Self::Scenario(value) }
+}
+impl From<crate::collision::DetectionError> for BenchmarkError {
+    fn from(value: crate::collision::DetectionError) -> Self { Self::Detection(value) }
+}
+impl From<SolverError> for BenchmarkError {
+    fn from(value: SolverError) -> Self { Self::Solver(value) }
+}
+impl From<MetricsError> for BenchmarkError {
+    fn from(value: MetricsError) -> Self { Self::Metrics(value) }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TimingSummary {
+    pub samples_ms: Vec<f64>,
+    pub mean_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub min_ms: f64,
+    pub max_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BenchmarkQuality {
+    pub collision_pairs: usize,
+    pub unresolved_pairs: usize,
+    pub mean_penetration: f64,
+    pub max_penetration: f64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BenchmarkCaseResult {
+    pub scenario: String,
+    pub agent_count: usize,
+    pub detector: String,
+    pub solver: String,
+    pub warmup_runs: usize,
+    pub repetitions: usize,
+    /// Estimativa do armazenamento contiguo dos agentes; nao representa RSS do processo.
+    pub estimated_agent_storage_bytes: usize,
+    pub detection: TimingSummary,
+    /// Tempo do solver inclui as deteccoes internas que ele executar.
+    pub resolution: TimingSummary,
+    /// Soma pareada de detection + resolution; nao e uma terceira execucao.
+    pub total_collision_processing: TimingSummary,
+    /// Equivalente de processamento: 1000 / total_ms. Nao e FPS de renderizacao.
+    pub processing_rate_fps_equivalent: f64,
+    pub quality: BenchmarkQuality,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BenchmarkReport {
+    pub format_version: u32,
+    pub methodology: String,
+    pub results: Vec<BenchmarkCaseResult>,
+}
+
+pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, BenchmarkError> {
+    if config.populations.is_empty()
+        || config.repetitions == 0
+        || !config.cell_size.is_finite()
+        || config.cell_size <= 0.0
+        || !config.penetration_tolerance.is_finite()
+        || config.penetration_tolerance < 0.0
+        || config.pbd_iterations == 0
+    {
+        return Err(BenchmarkError::InvalidConfiguration);
+    }
+
+    let detector = SpatialHashDetector::new(config.cell_size)?;
+    let positional = PositionalCorrectionSolver;
+    let pbd = PbdSolver::new(config.pbd_iterations).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let solvers: [(&str, &dyn CollisionSolver); 2] = [
+        ("PositionalCorrection", &positional),
+        ("PBD", &pbd),
+    ];
+    let mut results = Vec::new();
+
+    for &agent_count in &config.populations {
+        let extent = (agent_count.max(1) as f32).sqrt() * 20.0 + 100.0;
+        let bounds = WorldBounds::new(Vec2::ZERO, Vec2::splat(extent))
+            .map_err(|_| BenchmarkError::InvalidConfiguration)?;
+        let scenario_config = ScenarioConfig {
+            agent_count,
+            bounds,
+            radius: 5.0,
+            inverse_mass: 1.0,
+            seed: config.seed,
+        };
+        let initial = config.scenario.generate(scenario_config)?;
+
+        let mut detection_samples = Vec::with_capacity(config.repetitions);
+        for _ in 0..config.warmup_runs {
+            std::hint::black_box(detector.detect(&initial)?);
+        }
+        for _ in 0..config.repetitions {
+            let start = Instant::now();
+            let pairs = detector.detect(&initial)?;
+            let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
+            std::hint::black_box(pairs);
+            detection_samples.push(elapsed);
+        }
+        let detection_summary = summarize(detection_samples);
+
+        for (solver_name, solver) in solvers {
+            for _ in 0..config.warmup_runs {
+                let mut warmup_world = initial.snapshot();
+                std::hint::black_box(solver.solve(&mut warmup_world, &detector)?);
+            }
+
+            let mut resolution_samples = Vec::with_capacity(config.repetitions);
+            let mut total_samples = Vec::with_capacity(config.repetitions);
+            let mut final_world = initial.snapshot();
+            for _ in 0..config.repetitions {
+                let mut working_world = initial.snapshot();
+                let start = Instant::now();
+                let stats = solver.solve(&mut working_world, &detector)?;
+                let elapsed = start.elapsed().as_secs_f64() * 1_000.0;
+                std::hint::black_box(stats);
+                resolution_samples.push(elapsed);
+                total_samples.push(detection_summary.samples_ms[resolution_samples.len() - 1] + elapsed);
+                final_world = working_world;
+            }
+
+            // A avaliacao de qualidade e deliberadamente executada fora das janelas cronometradas.
+            let quality = evaluate_quality_with_tolerance(
+                &final_world,
+                &detector,
+                config.penetration_tolerance,
+            )?;
+            let resolution = summarize(resolution_samples);
+            let total = summarize(total_samples);
+            let rate = if total.mean_ms > 0.0 { 1_000.0 / total.mean_ms } else { 0.0 };
+
+            results.push(BenchmarkCaseResult {
+                scenario: scenario_name(config.scenario).to_owned(),
+                agent_count,
+                detector: "SpatialHash".to_owned(),
+                solver: solver_name.to_owned(),
+                warmup_runs: config.warmup_runs,
+                repetitions: config.repetitions,
+                estimated_agent_storage_bytes: agent_count.saturating_mul(std::mem::size_of::<Agent>()),
+                detection: detection_summary.clone(),
+                resolution,
+                total_collision_processing: total,
+                processing_rate_fps_equivalent: rate,
+                quality: BenchmarkQuality {
+                    collision_pairs: quality.collision_pairs,
+                    unresolved_pairs: quality.unresolved_pairs,
+                    mean_penetration: quality.mean_penetration,
+                    max_penetration: quality.max_penetration,
+                },
+            });
+        }
+    }
+
+    Ok(BenchmarkReport {
+        format_version: 1,
+        methodology: "Single-threaded; deterministic initial state; every solver repetition starts from an identical snapshot. Detection and solver timings are separate; solver timing includes its internal detection calls. Quality evaluation is outside timed regions and uses the exact-filtered spatial hash. Processing-rate equivalent is not rendered FPS. Memory is estimated agent storage, not process RSS.".to_owned(),
+        results,
+    })
+}
+
+fn scenario_name(scenario: ScenarioKind) -> &'static str {
+    match scenario {
+        ScenarioKind::InitialOverlap => "InitialOverlap",
+        ScenarioKind::HighDensity => "HighDensity",
+        ScenarioKind::UniformDistribution => "UniformDistribution",
+    }
+}
+
+fn summarize(mut samples: Vec<f64>) -> TimingSummary {
+    samples.sort_by(f64::total_cmp);
+    let mean_ms = samples.iter().sum::<f64>() / samples.len() as f64;
+    let percentile = |p: f64| {
+        let index = ((samples.len() - 1) as f64 * p).ceil() as usize;
+        samples[index]
+    };
+    TimingSummary {
+        p50_ms: percentile(0.50),
+        p95_ms: percentile(0.95),
+        p99_ms: percentile(0.99),
+        min_ms: samples[0],
+        max_ms: samples[samples.len() - 1],
+        samples_ms: samples,
+        mean_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn benchmark_is_reproducible_in_structure_and_reports_quality() {
+        let config = BenchmarkConfig {
+            populations: vec![32],
+            repetitions: 2,
+            warmup_runs: 0,
+            ..BenchmarkConfig::default()
+        };
+        let report = run_benchmark(&config).unwrap();
+        assert_eq!(report.results.len(), 2);
+        for result in report.results {
+            assert_eq!(result.agent_count, 32);
+            assert_eq!(result.detection.samples_ms.len(), 2);
+            assert_eq!(result.resolution.samples_ms.len(), 2);
+            assert!(result.processing_rate_fps_equivalent >= 0.0);
+            assert!(result.estimated_agent_storage_bytes >= 32 * std::mem::size_of::<Agent>());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_benchmark_configuration() {
+        let config = BenchmarkConfig { repetitions: 0, ..BenchmarkConfig::default() };
+        assert_eq!(run_benchmark(&config).unwrap_err(), BenchmarkError::InvalidConfiguration);
+    }
+}
