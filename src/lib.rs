@@ -9,4 +9,6 @@ pub use core::{
 };
 pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, DetectionError, SpatialHashDetector,
+    CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverConfigError, SolverError,
+    SolverStats,
 };
