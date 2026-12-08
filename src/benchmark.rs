@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, HardBodySolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver,
-    SolverError, SpatialHashDetector,
+    CollisionDetector, CollisionSolver, HardBodySolver, PbdSolver, PositionalCorrectionSolver,
+    RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
@@ -405,7 +405,11 @@ mod tests {
         };
         let report = run_benchmark(&config).unwrap();
         assert_eq!(report.results.len(), 8);
-        let names: Vec<_> = report.results.iter().map(|result| result.solver.as_str()).collect();
+        let names: Vec<_> = report
+            .results
+            .iter()
+            .map(|result| result.solver.as_str())
+            .collect();
         assert_eq!(
             names,
             [
@@ -419,11 +423,13 @@ mod tests {
                 "RelaxedPBD",
             ]
         );
-        assert!(report.results[0]
-            .detection
-            .samples_ms
-            .iter()
-            .all(|sample| *sample == 0.0));
+        assert!(
+            report.results[0]
+                .detection
+                .samples_ms
+                .iter()
+                .all(|sample| *sample == 0.0)
+        );
         for result in report.results {
             assert_eq!(result.agent_count, 32);
             assert_eq!(result.detection.samples_ms.len(), 2);
