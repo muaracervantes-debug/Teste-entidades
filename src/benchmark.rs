@@ -4,7 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverError, SpatialHashDetector,
+    CollisionDetector, CollisionSolver, PbdSolver, PositionalCorrectionSolver, SolverError,
+    SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
@@ -62,16 +63,24 @@ impl fmt::Display for BenchmarkError {
 impl std::error::Error for BenchmarkError {}
 
 impl From<ScenarioError> for BenchmarkError {
-    fn from(value: ScenarioError) -> Self { Self::Scenario(value) }
+    fn from(value: ScenarioError) -> Self {
+        Self::Scenario(value)
+    }
 }
 impl From<crate::collision::DetectionError> for BenchmarkError {
-    fn from(value: crate::collision::DetectionError) -> Self { Self::Detection(value) }
+    fn from(value: crate::collision::DetectionError) -> Self {
+        Self::Detection(value)
+    }
 }
 impl From<SolverError> for BenchmarkError {
-    fn from(value: SolverError) -> Self { Self::Solver(value) }
+    fn from(value: SolverError) -> Self {
+        Self::Solver(value)
+    }
 }
 impl From<MetricsError> for BenchmarkError {
-    fn from(value: MetricsError) -> Self { Self::Metrics(value) }
+    fn from(value: MetricsError) -> Self {
+        Self::Metrics(value)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -134,11 +143,10 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
 
     let detector = SpatialHashDetector::new(config.cell_size)?;
     let positional = PositionalCorrectionSolver;
-    let pbd = PbdSolver::new(config.pbd_iterations).map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let solvers: [(&str, &dyn CollisionSolver); 2] = [
-        ("PositionalCorrection", &positional),
-        ("PBD", &pbd),
-    ];
+    let pbd =
+        PbdSolver::new(config.pbd_iterations).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let solvers: [(&str, &dyn CollisionSolver); 2] =
+        [("PositionalCorrection", &positional), ("PBD", &pbd)];
     let mut results = Vec::new();
 
     for &agent_count in &config.populations {
@@ -196,7 +204,11 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
             )?;
             let resolution = summarize(resolution_samples);
             let total = summarize(total_samples);
-            let rate = if total.mean_ms > 0.0 { 1_000.0 / total.mean_ms } else { 0.0 };
+            let rate = if total.mean_ms > 0.0 {
+                1_000.0 / total.mean_ms
+            } else {
+                0.0
+            };
 
             results.push(BenchmarkCaseResult {
                 scenario: scenario_name(config.scenario).to_owned(),
@@ -205,7 +217,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
                 solver: solver_name.to_owned(),
                 warmup_runs: config.warmup_runs,
                 repetitions: config.repetitions,
-                estimated_agent_storage_bytes: agent_count.saturating_mul(std::mem::size_of::<Agent>()),
+                estimated_agent_storage_bytes: agent_count
+                    .saturating_mul(std::mem::size_of::<Agent>()),
                 detection: detection_summary.clone(),
                 resolution,
                 total_collision_processing: total,
@@ -278,7 +291,13 @@ mod tests {
 
     #[test]
     fn rejects_invalid_benchmark_configuration() {
-        let config = BenchmarkConfig { repetitions: 0, ..BenchmarkConfig::default() };
-        assert_eq!(run_benchmark(&config).unwrap_err(), BenchmarkError::InvalidConfiguration);
+        let config = BenchmarkConfig {
+            repetitions: 0,
+            ..BenchmarkConfig::default()
+        };
+        assert_eq!(
+            run_benchmark(&config).unwrap_err(),
+            BenchmarkError::InvalidConfiguration
+        );
     }
 }
