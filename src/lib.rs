@@ -20,6 +20,6 @@ pub use core::{
     WorldBounds, WorldStepError,
 };
 pub use metrics::{
-    MetricsError, QualityMetrics, evaluate_quality, evaluate_quality_with_tolerance,
+    MetricsError, QualityMetrics, evaluate_quality, evaluate_quality_transition, evaluate_quality_with_tolerance,
 };
 pub use scenarios::{ScenarioConfig, ScenarioError, ScenarioKind};
