@@ -8,7 +8,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 
 ## Estado do projeto
 
-M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Nenhum algoritmo de colisao ou resultado de benchmark esta validado.
+M3 concluido no codigo (detectores brute force e spatial hash); M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Os testes de deteccao foram escritos para comparar o Spatial Hash com brute force, mas ainda precisam ser executados em Windows. Nenhum resultado de benchmark esta validado.
 
 ## Requisitos
 
@@ -25,6 +25,18 @@ cargo test
 cargo run --release
 ```
 
+## Deteccao de colisoes (M3)
+
+- `CollisionDetector`: contrato comum de deteccao.
+- `BruteForceDetector`: referencia O(n^2), com pares em ordem deterministica.
+- `SpatialHashDetector`: insere o AABB completo de cada circulo em todas as celulas intersectadas, deduplica pares e aplica o teste circular exato.
+- `CollisionPair`: indices normalizados e sem auto-pares.
+- Tangencia exata nao e colisao: somente penetracao estritamente positiva e retornada.
+- Coordenadas negativas usam arredondamento para baixo (`floor`); tamanho de celula deve ser finito e positivo.
+- Testes cobrem raios variados, coordenadas negativas, tamanhos de celula distintos e comparacao com brute force em mundos gerados deterministicamente.
+
+A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3 e mantem a garantia de nao omitir pares sobrepostos. O Spatial Hash pode gerar candidatos repetidos em varias celulas; a ordenacao e deduplicacao remove essas repeticoes antes da filtragem exata.
+
 ## Nucleo implementado
 
 - `Agent::try_new`: valida posicao, raio e massa inversa.
@@ -38,7 +50,7 @@ A geracao uniforme permite sobreposicoes entre agentes intencionalmente. Isso e 
 ## Estrutura
 
 - `core/`: agentes, mundo, geracao deterministica e timestep.
-- `collision/`: deteccao, estruturas espaciais e solvers (proxima etapa).
+- `collision/`: interface de deteccao, detector brute force de referencia e Spatial Hash com filtragem circular exata.
 - `scenarios/`: cenarios experimentais (a implementar).
 - `metrics/`: metricas de desempenho e qualidade (a implementar).
 - `benchmark/`: execucao automatizada (a implementar).
