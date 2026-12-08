@@ -1,4 +1,5 @@
-use collision_lab::{Timestep, UniformWorldConfig, Vec2, World, WorldBounds};
+use collision_lab::{Timestep, UniformWorldConfig, World, WorldBounds};
+use glam::Vec2;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bounds = WorldBounds::new(Vec2::ZERO, Vec2::splat(1_000.0))?;
