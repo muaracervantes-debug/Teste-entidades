@@ -8,7 +8,7 @@ Medir desempenho e qualidade de diferentes tecnicas sob condicoes iniciais repro
 
 ## Estado do projeto
 
-M3 concluido no codigo (detectores brute force e spatial hash); M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Os testes de deteccao foram escritos para comparar o Spatial Hash com brute force, mas ainda precisam ser executados em Windows. Nenhum resultado de benchmark esta validado.
+M4 concluido no codigo (correcao posicional e PBD); M3 concluido no codigo (detectores brute force e spatial hash); M2 concluido no codigo: estrutura Rust, modelo de agente validado, timestep fixo e geracao uniforme deterministica de mundos. A compilacao e os testes ainda precisam ser executados em ambiente Windows com Rust instalado. Os testes de deteccao foram escritos para comparar o Spatial Hash com brute force, mas ainda precisam ser executados em Windows. Nenhum resultado de benchmark esta validado.
 
 ## Requisitos
 
@@ -37,6 +37,18 @@ cargo run --release
 
 A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3 e mantem a garantia de nao omitir pares sobrepostos. O Spatial Hash pode gerar candidatos repetidos em varias celulas; a ordenacao e deduplicacao remove essas repeticoes antes da filtragem exata.
 
+## Solvers de colisao (M4)
+
+- `CollisionSolver`: interface de resolucao independente do detector concreto.
+- `PositionalCorrectionSolver`: uma passagem; detecta os contatos no inicio e os processa em ordem deterministica, recalculando a penetracao antes de cada correcao.
+- `PbdSolver`: Position Based Dynamics com numero de iteracoes configuravel; refaz a deteccao a cada iteracao.
+- Ambos distribuem o deslocamento conforme a massa inversa. Agentes estaticos (`inverse_mass = 0`) nao se movem.
+- Centros coincidentes usam uma direcao deterministica de desempate.
+- Calculos geometricos e de correcao usam intermediarios f64 para reduzir erros numericos; posicoes invalidas geram erro.
+- As estatisticas do solver registram iteracoes, contatos processados e correcoes aplicadas. O custo de avaliacao de qualidade fica fora dessas estatisticas.
+
+PBD e uma familia de resolucao posicional baseada em restricoes. Variar o numero de iteracoes e uma configuracao do mesmo solver, nao um algoritmo independente. O solver de impulsos (velocidades), que pode ser avaliado como uma tecnica distinta sob a designacao HardBody apos definicao formal, ainda nao foi implementado.
+
 ## Nucleo implementado
 
 - `Agent::try_new`: valida posicao, raio e massa inversa.
@@ -50,7 +62,7 @@ A geracao uniforme permite sobreposicoes entre agentes intencionalmente. Isso e 
 ## Estrutura
 
 - `core/`: agentes, mundo, geracao deterministica e timestep.
-- `collision/`: interface de deteccao, detector brute force de referencia e Spatial Hash com filtragem circular exata.
+- `collision/`: detectores, pares de contato e solvers posicionais.
 - `scenarios/`: cenarios experimentais (a implementar).
 - `metrics/`: metricas de desempenho e qualidade (a implementar).
 - `benchmark/`: execucao automatizada (a implementar).
