@@ -472,7 +472,11 @@ mod tests {
     }
 
     impl CountingDetector {
-        fn new() -> Self { Self { calls: std::cell::Cell::new(0) } }
+        fn new() -> Self {
+            Self {
+                calls: std::cell::Cell::new(0),
+            }
+        }
     }
 
     impl CollisionDetector for CountingDetector {
@@ -490,7 +494,10 @@ mod tests {
             Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
             Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
         ]);
-        let stats = RelaxedPbdSolver::new(4, 0.5).unwrap().solve(&mut world, &detector).unwrap();
+        let stats = RelaxedPbdSolver::new(4, 0.5)
+            .unwrap()
+            .solve(&mut world, &detector)
+            .unwrap();
         assert_eq!(detector.calls.get(), stats.iterations_executed);
         assert_eq!(detector.calls.get(), 4);
     }
@@ -503,8 +510,14 @@ mod tests {
             Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
         ]);
         let mut relaxed_world = pbd_world.snapshot();
-        let pbd_stats = PbdSolver::new(4).unwrap().solve(&mut pbd_world, &BruteForceDetector).unwrap();
-        let relaxed_stats = RelaxedPbdSolver::new(4, 1.0).unwrap().solve(&mut relaxed_world, &BruteForceDetector).unwrap();
+        let pbd_stats = PbdSolver::new(4)
+            .unwrap()
+            .solve(&mut pbd_world, &BruteForceDetector)
+            .unwrap();
+        let relaxed_stats = RelaxedPbdSolver::new(4, 1.0)
+            .unwrap()
+            .solve(&mut relaxed_world, &BruteForceDetector)
+            .unwrap();
         assert_eq!(relaxed_world, pbd_world);
         assert_eq!(relaxed_stats, pbd_stats);
     }
@@ -514,11 +527,20 @@ mod tests {
         let mut remaining_penetrations = Vec::new();
         for factor in [0.25, 0.5, 0.65, 1.0] {
             let mut world = pair_world();
-            RelaxedPbdSolver::new(4, factor).unwrap().solve(&mut world, &BruteForceDetector).unwrap();
-            let distance = world.agents()[0].position.distance(world.agents()[1].position);
+            RelaxedPbdSolver::new(4, factor)
+                .unwrap()
+                .solve(&mut world, &BruteForceDetector)
+                .unwrap();
+            let distance = world.agents()[0]
+                .position
+                .distance(world.agents()[1].position);
             remaining_penetrations.push(4.0 - distance);
         }
-        assert!(remaining_penetrations.windows(2).all(|pair| pair[0] > pair[1]));
+        assert!(
+            remaining_penetrations
+                .windows(2)
+                .all(|pair| pair[0] > pair[1])
+        );
     }
 
     #[test]
