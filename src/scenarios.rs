@@ -57,6 +57,7 @@ impl ScenarioKind {
     /// Gera o mundo inicial do cenario. A mesma configuracao e seed produzem
     /// o mesmo resultado, sem depender de estado global ou de renderizacao.
     pub fn generate(self, config: ScenarioConfig) -> Result<World, ScenarioError> {
+        WorldBounds::new(config.bounds.min, config.bounds.max)?;
         match self {
             Self::UniformDistribution => Ok(World::uniform(UniformWorldConfig {
                 agent_count: config.agent_count,
@@ -122,11 +123,11 @@ fn generate_initial_overlap(config: ScenarioConfig) -> Result<World, ScenarioErr
         let row = index / columns;
         let x = center_x - half_width + column as f64 * spacing;
         let y = center_y - half_height + row as f64 * spacing;
-        agents.push(crate::core::Agent::try_new(
+        agents.push(crate::core::Agent::new(
             Vec2::new(x as f32, y as f32),
             config.radius,
             config.inverse_mass,
-        )?);
+        ));
     }
 
     Ok(World::new(agents))
