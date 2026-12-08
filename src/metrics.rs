@@ -9,7 +9,12 @@ use crate::core::World;
 /// `unresolved_pairs` conta somente pares cuja penetracao excede a tolerancia.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct QualityMetrics {
+    /// Pares sobrepostos encontrados no estado avaliado (pos-resolucao no benchmark).
     pub collision_pairs: usize,
+    /// Alias explicito para a quantidade de sobreposicoes restantes.
+    pub remaining_overlaps: usize,
+    /// Quantidade de agentes distintos que participam de ao menos uma sobreposicao.
+    pub overlapping_agents: usize,
     pub unresolved_pairs: usize,
     pub mean_penetration: f64,
     pub max_penetration: f64,
@@ -79,9 +84,14 @@ pub fn evaluate_quality_with_tolerance(
     let mut total = 0.0_f64;
     let mut maximum = 0.0_f64;
     let mut unresolved = 0;
+    let mut overlapping_agents = std::collections::HashSet::new();
 
     for pair in &pairs {
         let penetration = pair_penetration(world, *pair)?;
+        if penetration > 0.0 {
+            overlapping_agents.insert(pair.a);
+            overlapping_agents.insert(pair.b);
+        }
         total += penetration;
         if !total.is_finite() {
             return Err(MetricsError::NonFiniteGeometry);
@@ -95,6 +105,8 @@ pub fn evaluate_quality_with_tolerance(
     let count = pairs.len();
     Ok(QualityMetrics {
         collision_pairs: count,
+        remaining_overlaps: count,
+        overlapping_agents: overlapping_agents.len(),
         unresolved_pairs: unresolved,
         mean_penetration: if count == 0 {
             0.0
@@ -139,6 +151,8 @@ mod tests {
         ]);
         let metrics = evaluate_quality(&world, &BruteForceDetector).unwrap();
         assert_eq!(metrics.collision_pairs, 1);
+        assert_eq!(metrics.remaining_overlaps, 1);
+        assert_eq!(metrics.overlapping_agents, 2);
         assert_eq!(metrics.unresolved_pairs, 1);
         assert!((metrics.mean_penetration - 2.0).abs() < 1e-9);
         assert!((metrics.max_penetration - 2.0).abs() < 1e-9);
@@ -153,6 +167,8 @@ mod tests {
         ]);
         let metrics = evaluate_quality_with_tolerance(&world, &BruteForceDetector, 0.2).unwrap();
         assert_eq!(metrics.collision_pairs, 2);
+        assert_eq!(metrics.remaining_overlaps, 2);
+        assert_eq!(metrics.overlapping_agents, 3);
         assert_eq!(metrics.unresolved_pairs, 1);
         assert!((metrics.mean_penetration - 0.3).abs() < 1e-6);
         assert!((metrics.max_penetration - 0.5).abs() < 1e-6);
