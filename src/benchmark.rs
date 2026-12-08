@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, HardBodySolver, JacobiPositionalCorrectionSolver, PbdSolver, PositionalCorrectionSolver,
-    RelaxedPbdSolver, SolverError, SpatialHashDetector,
+    CollisionDetector, CollisionSolver, HardBodySolver, JacobiPositionalCorrectionSolver,
+    PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_with_tolerance};
@@ -170,7 +170,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     let detector = SpatialHashDetector::new(config.cell_size)?;
     let no_collision = NoCollisionSolver;
     let positional = PositionalCorrectionSolver;
-    let jacobi = JacobiPositionalCorrectionSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
+    let jacobi = JacobiPositionalCorrectionSolver::new(4)
+        .map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_1 = PbdSolver::new(1).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_2 = PbdSolver::new(2).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_4 = PbdSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
@@ -471,7 +472,10 @@ mod tests {
                     assert_eq!(result.solver_iterations, Some(1));
                     assert_eq!(result.relaxation_factor, None);
                 }
-                "JacobiPositionalCorrection_4" => { assert_eq!(result.solver_iterations, Some(4)); assert_eq!(result.relaxation_factor, None); }
+                "JacobiPositionalCorrection_4" => {
+                    assert_eq!(result.solver_iterations, Some(4));
+                    assert_eq!(result.relaxation_factor, None);
+                }
                 "PBD_1" => assert_eq!(result.solver_iterations, Some(1)),
                 "PBD_2" => assert_eq!(result.solver_iterations, Some(2)),
                 "PBD_4" => assert_eq!(result.solver_iterations, Some(4)),
