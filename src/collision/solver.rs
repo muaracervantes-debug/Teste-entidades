@@ -544,6 +544,29 @@ mod tests {
     }
 
     #[test]
+    fn pbd_one_is_equivalent_to_positional_correction() {
+        let initial = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(4.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(6.0, 0.0), 2.0, 1.0),
+        ]);
+        let mut positional_world = initial.snapshot();
+        let mut pbd_world = initial.snapshot();
+
+        let positional_stats = PositionalCorrectionSolver
+            .solve(&mut positional_world, &BruteForceDetector)
+            .unwrap();
+        let pbd_stats = PbdSolver::new(1)
+            .unwrap()
+            .solve(&mut pbd_world, &BruteForceDetector)
+            .unwrap();
+
+        assert_eq!(pbd_world, positional_world);
+        assert_eq!(pbd_stats, positional_stats);
+    }
+
+    #[test]
     fn positional_solver_separates_overlapping_pair() {
         let mut world = pair_world();
         let stats = PositionalCorrectionSolver
