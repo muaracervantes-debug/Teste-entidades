@@ -12,8 +12,8 @@ pub use benchmark::{
 };
 pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
-    ImpulseSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverConfigError, SolverError,
-    SolverStats, SpatialHashDetector,
+    ImpulseSolver, PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverConfigError,
+    SolverError, SolverStats, SpatialHashDetector,
 };
 pub use core::{
     Agent, AgentError, GenerationError, Timestep, TimestepError, UniformWorldConfig, World,
