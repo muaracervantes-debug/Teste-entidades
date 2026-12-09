@@ -385,8 +385,6 @@ fn solver_iterations(solver: &str, config: &BenchmarkConfig) -> Option<usize> {
         "PBD_1" => Some(1),
         "PBD_2" => Some(2),
         "PBD_4" => Some(4),
-        "HardBody_4" => Some(4),
-        "HardBody_8" => Some(8),
         "RelaxedPBD" => Some(config.pbd_iterations),
         _ => None,
     }
