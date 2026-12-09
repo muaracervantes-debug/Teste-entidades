@@ -71,7 +71,7 @@ Para comparar a broadphase sem executar os solvers, rode `Benchmark-Broadphase.b
 cargo run --release -- --spatial-hash-study
 ```
 
-O estudo gera `spatial-hash-study.json` com 84 casos (3 cenarios × 4 populacoes × 7 tamanhos de celula: 5, 10, 15, 20, 30, 40 e 50). Cada caso usa um aquecimento e cinco repeticoes. O relatorio registra tempo medio, minimo, maximo, p50, p95, celulas ocupadas, insercoes totais, pares candidatos unicos, colisões confirmadas e ocupacao maxima. A medicao inclui a instrumentacao dos contadores; compare os tamanhos de celula dentro do mesmo estudo e nao diretamente com os tempos do benchmark principal.
+O estudo gera `spatial-hash-study.json` com 144 casos (3 cenarios × 4 populacoes × 12 tamanhos de celula: 5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90 e 100). Cada caso usa um aquecimento e cinco repeticoes. O relatorio registra tempo medio, minimo, maximo, p50, p95, celulas ocupadas, insercoes totais, pares candidatos unicos, colisões confirmadas e ocupacao maxima. O campo `case_count` permite validar a quantidade de casos. A medicao inclui a instrumentacao dos contadores; compare os tamanhos de celula dentro do mesmo estudo e nao diretamente com os tempos do benchmark principal.
 
 ## Solvers (M4)
 
