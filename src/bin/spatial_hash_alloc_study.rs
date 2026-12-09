@@ -142,9 +142,7 @@ struct SpatialHashCounts {
 
 fn average(measurements: &[AllocationSnapshot]) -> AllocationSnapshot {
     let n = measurements.len();
-    let sum = |f: fn(&AllocationSnapshot) -> usize| {
-        measurements.iter().map(f).sum::<usize>() / n
-    };
+    let sum = |f: fn(&AllocationSnapshot) -> usize| measurements.iter().map(f).sum::<usize>() / n;
     AllocationSnapshot {
         allocations: sum(|m| m.allocations),
         reallocations: sum(|m| m.reallocations),
