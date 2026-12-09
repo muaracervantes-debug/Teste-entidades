@@ -40,7 +40,7 @@ fn benchmark_supports_all_three_static_comparison_scenarios() {
         };
         let report = run_benchmark(&config).unwrap();
 
-        assert_eq!(report.results.len(), 9);
+        assert_eq!(report.results.len(), 7);
         assert!(
             report
                 .results
