@@ -620,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn jacobi_snapshot_corrections_cancel_for_symmetric_interior_agent() {
+    fn jacobi_breaks_symmetric_cancellation_for_interior_agent() {
         let mut agents = Vec::new();
         for row in 0..3 {
             for column in 0..3 {
@@ -765,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn hard_body_repeats_the_initial_contact_set_for_configured_iterations() {
+    fn hard_body_stops_after_contacts_are_resolved() {
         let mut world = World::new(vec![
             Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
             Agent::new(Vec2::new(2.0, 0.0), 2.0, 1.0),
