@@ -142,6 +142,8 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 .map(|a| (a.position, a.radius, f64::from(a.inverse_mass)))
                 .collect();
             let mut accumulated = vec![[0.0_f64; 2]; snapshot.len()];
+            let mut fallback = vec![[0.0_f64; 2]; snapshot.len()];
+            let mut fallback_magnitude = vec![0.0_f64; snapshot.len()];
             let mut corrections = 0;
             for pair in contacts {
                 let (pa, ra, ia) = snapshot[pair.a];
@@ -167,12 +169,35 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                 let cx = nx * magnitude;
                 let cy = ny * magnitude;
                 corrections += 1;
-                accumulated[pair.a][0] -= cx * ia;
-                accumulated[pair.a][1] -= cy * ia;
-                accumulated[pair.b][0] += cx * ib;
-                accumulated[pair.b][1] += cy * ib;
+                let correction_a = [-cx * ia, -cy * ia];
+                let correction_b = [cx * ib, cy * ib];
+                accumulated[pair.a][0] += correction_a[0];
+                accumulated[pair.a][1] += correction_a[1];
+                accumulated[pair.b][0] += correction_b[0];
+                accumulated[pair.b][1] += correction_b[1];
+                select_largest_correction(
+                    &mut fallback[pair.a],
+                    &mut fallback_magnitude[pair.a],
+                    correction_a,
+                );
+                select_largest_correction(
+                    &mut fallback[pair.b],
+                    &mut fallback_magnitude[pair.b],
+                    correction_b,
+                );
             }
-            for (agent, delta) in world.agents_mut().iter_mut().zip(accumulated) {
+            for (index, (agent, mut delta)) in world
+                .agents_mut()
+                .iter_mut()
+                .zip(accumulated)
+                .enumerate()
+            {
+                // Em redes simetricas, correcoes opostas podem cancelar exatamente.
+                // Nesse caso, aplica-se a maior correcao individual, com desempate
+                // lexicografico, para quebrar o equilibrio sem depender da ordem do detector.
+                if delta[0] == 0.0 && delta[1] == 0.0 {
+                    delta = fallback[index];
+                }
                 if delta[0] == 0.0 && delta[1] == 0.0 {
                     continue;
                 }
@@ -239,8 +264,8 @@ impl CollisionSolver for PbdSolver {
     }
 }
 
-/// HardBody: resolve repetidamente o conjunto inicial de contatos, sem refazer a deteccao.
-/// Diferencia-se do PBD, que atualiza a lista de contatos a cada iteracao.
+/// HardBody: resolve contatos em varias passagens, atualizando a deteccao a cada
+/// iteracao para incluir pares criados pelas correcoes anteriores.
 #[derive(Debug, Clone, Copy)]
 pub struct HardBodySolver {
     iterations: usize,
@@ -265,13 +290,16 @@ impl CollisionSolver for HardBodySolver {
         world: &mut World,
         detector: &dyn CollisionDetector,
     ) -> Result<SolverStats, SolverError> {
-        let contacts = detector.detect(world)?;
         let mut stats = SolverStats::default();
         for _ in 0..self.iterations {
+            let contacts = detector.detect(world)?;
             stats.iterations_executed += 1;
             stats.contacts_processed += contacts.len();
+            if contacts.is_empty() {
+                break;
+            }
             let mut corrections = 0;
-            for &pair in &contacts {
+            for pair in contacts {
                 if correct_pair(world, pair)? {
                     corrections += 1;
                 }
@@ -337,6 +365,22 @@ impl CollisionSolver for RelaxedPbdSolver {
             }
         }
         Ok(stats)
+    }
+}
+
+/// Mantem a maior correcao individual por agente para desempatar cancelamentos
+/// simetricos. Empates sao resolvidos por ordem lexicografica (x, y).
+fn select_largest_correction(current: &mut [f64; 2], magnitude: &mut f64, candidate: [f64; 2]) {
+    let candidate_magnitude = candidate[0] * candidate[0] + candidate[1] * candidate[1];
+    let lexicographically_greater = candidate[0]
+        .total_cmp(&current[0])
+        .then_with(|| candidate[1].total_cmp(&current[1]))
+        .is_gt();
+    if candidate_magnitude > *magnitude
+        || (candidate_magnitude == *magnitude && lexicographically_greater)
+    {
+        *current = candidate;
+        *magnitude = candidate_magnitude;
     }
 }
 
@@ -595,7 +639,11 @@ mod tests {
             .solve(&mut world, &BruteForceDetector)
             .unwrap();
 
-        assert_eq!(world.agents()[4].position, center_before);
+        assert_ne!(
+            world.agents()[4].position,
+            center_before,
+            "symmetric cancellation must not freeze an interior agent"
+        );
     }
 
     #[test]
@@ -728,9 +776,28 @@ mod tests {
             .unwrap();
 
         assert_eq!(stats.iterations_executed, 2);
-        assert_eq!(stats.contacts_processed, 2);
+        assert_eq!(stats.contacts_processed, 1);
         assert_eq!(stats.corrections_applied, 1);
         assert!((world.agents()[1].position.x - world.agents()[0].position.x - 4.0).abs() < 1e-5);
+    }
+
+
+    #[test]
+    fn hard_body_redetects_pairs_created_by_previous_corrections() {
+        let detector = CountingDetector::new();
+        let mut world = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(3.5, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(7.5, 0.0), 2.0, 1.0),
+        ]);
+        let stats = HardBodySolver::new(4)
+            .unwrap()
+            .solve(&mut world, &detector)
+            .unwrap();
+
+        assert!(detector.calls.get() >= 2);
+        assert!(stats.contacts_processed >= 2);
+        assert!(BruteForceDetector.detect(&world).unwrap().is_empty());
     }
 
     #[test]
