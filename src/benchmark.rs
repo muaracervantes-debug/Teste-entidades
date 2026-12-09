@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, JacobiPositionalCorrectionSolver,
-    PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverError, SpatialHashDetector,
+    CollisionDetector, CollisionSolver, JacobiPositionalCorrectionSolver, PbdSolver,
+    PositionalCorrectionSolver, RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
 use crate::metrics::{MetricsError, evaluate_quality_transition};
