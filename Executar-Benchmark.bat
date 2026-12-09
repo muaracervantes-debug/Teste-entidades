@@ -22,23 +22,39 @@ echo ==========================================
 echo       COLLISION LAB - BENCHMARK
 echo ==========================================
 echo.
-echo Compilando em modo release e executando
-echo os testes com 1k, 10k, 50k e 100k agentes.
+echo Verificando e compilando o codigo-fonte mais recente
+echo em modo release antes de executar o benchmark.
+echo Os testes usam 1k, 10k, 50k e 100k agentes.
 echo O processo pode levar alguns minutos.
 echo.
+
+rem Remove o resultado anterior para impedir que um arquivo antigo
+rem seja confundido com o resultado desta execucao.
+if exist "benchmark-results.json" del /q "benchmark-results.json"
 
 cargo run --release -- --benchmark "benchmark-results.json"
 set "RESULT=%ERRORLEVEL%"
 
-echo.
-if "%RESULT%"=="0" (
-    echo [OK] Benchmark concluido.
-    echo Relatorio: %~dp0benchmark-results.json
-) else (
-    echo [ERRO] O benchmark terminou com codigo %RESULT%.
-    echo Verifique as mensagens acima.
-)
+if not "%RESULT%"=="0" goto error
 
+rem Confirma que o executavel gerou o formato esperado pela branch atual.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$r = Get-Content -Raw -LiteralPath 'benchmark-results.json' | ConvertFrom-Json; if ($r.format_version -ne 6) { Write-Error ('Formato inesperado: ' + $r.format_version + '. Esperado: 6.'); exit 1 }"
+set "RESULT=%ERRORLEVEL%"
+
+if not "%RESULT%"=="0" goto error
+
+echo.
+echo [OK] Benchmark concluido e validado (format_version 6).
+echo Relatorio: %~dp0benchmark-results.json
+goto finish
+
+:error
+echo.
+echo [ERRO] O benchmark falhou ou gerou um relatorio invalido.
+echo Codigo de saida: %RESULT%
+echo Verifique as mensagens acima. Nenhum resultado antigo foi mantido.
+
+:finish
 echo.
 pause
 exit /b %RESULT%
