@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scenarios.len()
         );
         let mut report = BenchmarkReport {
-            format_version: 4,
+            format_version: 5,
             methodology: "Matriz de cenarios estaticos: InitialOverlap, HighDensity e UniformDistribution. HeadOnCollision foi excluido desta matriz posicional porque representa um caso dinamico destinado a testes com integracao temporal e solver de impulsos. ".to_owned(),
             results: Vec::new(),
         };
