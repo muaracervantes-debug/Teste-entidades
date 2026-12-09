@@ -9,7 +9,7 @@ use glam::Vec2;
 
 fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let populations = [1_000usize, 10_000, 50_000, 100_000];
-    let cell_sizes = [5.0f32, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0];
+    let cell_sizes = [5.0f32, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0];
     let scenarios = [
         ScenarioKind::InitialOverlap,
         ScenarioKind::HighDensity,
@@ -74,6 +74,7 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
     let report = serde_json::json!({
         "format_version": 1,
         "methodology": "SpatialHash broadphase diagnostic; deterministic worlds; one warmup and five timed repetitions; quality solver excluded.",
+        "case_count": case_count,
         "results": results
     });
     fs::write(&output, serde_json::to_string_pretty(&report)?)?;
