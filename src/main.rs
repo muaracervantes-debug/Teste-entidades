@@ -73,7 +73,7 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
     });
     fs::write(&output, serde_json::to_string_pretty(&report)?)?;
     println!("Estudo SpatialHash salvo em: {}", output.display());
-    println!("Casos registrados: {}", results.len());
+    println!("Casos registrados: {}", case_count);
     Ok(())
 }
 
