@@ -16,6 +16,7 @@ static BYTES_ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 static BYTES_FREED: AtomicUsize = AtomicUsize::new(0);
 static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
 static PEAK_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+static BASELINE_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 fn update_peak(value: usize) {
     let mut peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
@@ -101,11 +102,12 @@ fn reset_counters() {
     BYTES_ALLOCATED.store(0, Ordering::Relaxed);
     BYTES_FREED.store(0, Ordering::Relaxed);
     let live = LIVE_BYTES.load(Ordering::Relaxed);
+    BASELINE_LIVE_BYTES.store(live, Ordering::Relaxed);
     PEAK_LIVE_BYTES.store(live, Ordering::Relaxed);
 }
 
 fn snapshot() -> AllocationSnapshot {
-    let baseline = LIVE_BYTES.load(Ordering::Relaxed);
+    let baseline = BASELINE_LIVE_BYTES.load(Ordering::Relaxed);
     let peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
     AllocationSnapshot {
         allocations: ALLOCATIONS.load(Ordering::Relaxed),
@@ -216,6 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let case_count = results.len();
     let report = serde_json::json!({
         "format_version": 1,
         "methodology": "Global allocator instrumentation isolated in this diagnostic binary; one warmup and five measured detections per case; world generation and JSON serialization excluded; cell_size fixed at 50; solver excluded.",
@@ -232,6 +235,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     fs::write(&output, serde_json::to_string_pretty(&report)?)?;
     println!("Estudo de alocacoes salvo em: {}", output.display());
-    println!("Casos registrados: {}", results.len());
+    println!("Casos registrados: {case_count}");
     Ok(())
 }
