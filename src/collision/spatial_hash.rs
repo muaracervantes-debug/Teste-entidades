@@ -146,7 +146,7 @@ mod tests {
             Agent::new(Vec2::new(100.0, -100.0), 30.0, 1.0),
             Agent::new(Vec2::new(130.0, -100.0), 1.0, 1.0),
         ]);
-        for cell_size in [0.25, 1.0, 5.0, 30.0, 40.0, 50.0, 64.0] {
+        for cell_size in [0.25, 1.0, 5.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0] {
             assert_matches_reference(&world, cell_size);
         }
     }
@@ -163,7 +163,7 @@ mod tests {
                 seed,
             };
             let world = World::uniform(config).unwrap();
-            for cell_size in [1.0, 7.0, 20.0, 30.0, 40.0, 50.0] {
+            for cell_size in [1.0, 7.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0] {
                 assert_matches_reference(&world, cell_size);
             }
         }
