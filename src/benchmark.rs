@@ -493,8 +493,14 @@ mod tests {
             assert_eq!(result.detection.samples_ms.len(), 2);
             assert_eq!(result.resolution.samples_ms.len(), 2);
             assert!(result.processing_rate_fps_equivalent >= 0.0);
-            assert_eq!(result.quality.persistent_initial_pairs + result.quality.resolved_initial_pairs, result.quality.collision_pairs);
-            assert_eq!(result.quality.persistent_initial_pairs + result.quality.newly_created_pairs, result.quality.remaining_overlaps);
+            assert_eq!(
+                result.quality.persistent_initial_pairs + result.quality.resolved_initial_pairs,
+                result.quality.collision_pairs
+            );
+            assert_eq!(
+                result.quality.persistent_initial_pairs + result.quality.newly_created_pairs,
+                result.quality.remaining_overlaps
+            );
             assert!(result.estimated_agent_storage_bytes >= 32 * std::mem::size_of::<Agent>());
         }
     }
