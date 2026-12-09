@@ -26,11 +26,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             base_config.repetitions,
             scenarios.len()
         );
-        let mut report = BenchmarkReport {
-            format_version: 5,
-            methodology: "Matriz de cenarios estaticos: InitialOverlap, HighDensity e UniformDistribution. HeadOnCollision foi excluido desta matriz posicional porque representa um caso dinamico destinado a testes com integracao temporal e solver de impulsos. ".to_owned(),
-            results: Vec::new(),
-        };
+
+        // Preserve the report metadata produced by the current benchmark implementation.
+        // Hard-coding the format version here can silently downgrade newer results.
+        let mut report: Option<BenchmarkReport> = None;
         for scenario in scenarios {
             println!("Cenario: {scenario:?}");
             let config = BenchmarkConfig {
@@ -38,11 +37,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ..base_config.clone()
             };
             let scenario_report = run_benchmark(&config)?;
-            report.results.extend(scenario_report.results);
+            if let Some(report) = &mut report {
+                report.results.extend(scenario_report.results);
+            } else {
+                report = Some(scenario_report);
+            }
         }
+
+        let report = report.expect("the benchmark scenario list must not be empty");
         let json = serde_json::to_string_pretty(&report)?;
         fs::write(&output, json)?;
         println!("Relatorio JSON salvo em: {}", output.display());
+        println!("Versao do formato: {}", report.format_version);
         println!("Casos registrados: {}", report.results.len());
         return Ok(());
     }
