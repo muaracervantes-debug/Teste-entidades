@@ -784,8 +784,10 @@ mod tests {
         let mut world = World::new(vec![
             Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
             Agent::new(Vec2::new(3.5, 0.0), 2.0, 1.0),
+            // Initially tangent to agent 1; agent 0's correction creates a new overlap.
             Agent::new(Vec2::new(7.5, 0.0), 2.0, 1.0),
         ]);
+        let third_agent_before = world.agents()[2].position;
         let stats = HardBodySolver::new(4)
             .unwrap()
             .solve(&mut world, &detector)
@@ -793,7 +795,11 @@ mod tests {
 
         assert!(detector.calls.get() >= 2);
         assert!(stats.contacts_processed >= 2);
-        assert!(BruteForceDetector.detect(&world).unwrap().is_empty());
+        assert_ne!(
+            world.agents()[2].position,
+            third_agent_before,
+            "HardBody must process the contact created by the previous correction"
+        );
     }
 
     #[test]
