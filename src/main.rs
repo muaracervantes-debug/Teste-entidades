@@ -7,6 +7,76 @@ use collision_lab::{
 };
 use glam::Vec2;
 
+fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let populations = [1_000usize, 10_000, 50_000, 100_000];
+    let cell_sizes = [5.0f32, 10.0, 15.0, 20.0, 30.0];
+    let scenarios = [
+        ScenarioKind::InitialOverlap,
+        ScenarioKind::HighDensity,
+        ScenarioKind::UniformDistribution,
+    ];
+    let mut results = Vec::new();
+
+    for scenario in scenarios {
+        for &agent_count in &populations {
+            let extent = (agent_count as f32).sqrt() * 20.0 + 100.0;
+            let bounds = WorldBounds::new(Vec2::ZERO, Vec2::splat(extent))?;
+            let world = scenario.generate(collision_lab::ScenarioConfig {
+                agent_count, bounds, radius: 5.0, inverse_mass: 1.0, seed: 12_345,
+            })?;
+            for &cell_size in &cell_sizes {
+                let detector = collision_lab::SpatialHashDetector::new(cell_size)?;
+                for _ in 0..1 {
+                    std::hint::black_box(detector.detect_with_stats(&world)?);
+                }
+                let mut samples_ms = Vec::with_capacity(5);
+                let mut stats = None;
+                for _ in 0..5 {
+                    let start = std::time::Instant::now();
+                    let (pairs, measured) = detector.detect_with_stats(&world)?;
+                    samples_ms.push(start.elapsed().as_secs_f64() * 1_000.0);
+                    std::hint::black_box(pairs);
+                    stats = Some(measured);
+                }
+                samples_ms.sort_by(f64::total_cmp);
+                let mean_ms = samples_ms.iter().sum::<f64>() / samples_ms.len() as f64;
+                let measured = stats.expect("five measurements were collected");
+                results.push(serde_json::json!({
+                    "scenario": format!("{scenario:?}"),
+                    "agent_count": agent_count,
+                    "cell_size": cell_size,
+                    "warmup_runs": 1,
+                    "repetitions": 5,
+                    "timing_ms": {
+                        "samples": samples_ms,
+                        "mean": mean_ms,
+                        "min": samples_ms[0],
+                        "max": samples_ms[samples_ms.len()-1],
+                        "p50": samples_ms[2],
+                        "p95": samples_ms[4],
+                    },
+                    "spatial_hash": {
+                        "occupied_cells": measured.occupied_cells,
+                        "total_insertions": measured.total_insertions,
+                        "candidate_pairs": measured.candidate_pairs,
+                        "confirmed_collisions": measured.confirmed_collisions,
+                        "max_cell_occupancy": measured.max_cell_occupancy,
+                    }
+                }));
+            }
+        }
+    }
+    let report = serde_json::json!({
+        "format_version": 1,
+        "methodology": "SpatialHash broadphase diagnostic; deterministic worlds; one warmup and five timed repetitions; quality solver excluded.",
+        "results": results
+    });
+    fs::write(&output, serde_json::to_string_pretty(&report)?)?;
+    println!("Estudo SpatialHash salvo em: {}", output.display());
+    println!("Casos registrados: {}", results.len());
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("--benchmark") {
