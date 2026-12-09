@@ -17,7 +17,7 @@ echo       BROADPHASE - SPATIAL HASH STUDY
 echo ==========================================
 echo.
 echo Testando tamanhos de celula do SpatialHash.
-echo 3 cenarios, 4 populacoes e 7 tamanhos de celula.
+echo 3 cenarios, 4 populacoes e 12 tamanhos de celula.
 echo O estudo pode levar alguns minutos.
 echo.
 
@@ -25,7 +25,7 @@ cargo run --release -- --spatial-hash-study "spatial-hash-study.json"
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" goto error
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$r = Get-Content -Raw -LiteralPath 'spatial-hash-study.json' | ConvertFrom-Json; if ($r.format_version -ne 1 -or $r.results.Count -ne 84) { Write-Error 'Relatorio invalido: esperado format_version 1 e 84 casos.'; exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$r = Get-Content -Raw -LiteralPath 'spatial-hash-study.json' | ConvertFrom-Json; if ($r.format_version -ne 1 -or $r.case_count -ne 144 -or $r.results.Count -ne 144) { Write-Error 'Relatorio invalido: esperado format_version 1 e 144 casos.'; exit 1 }"
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" goto error
 
