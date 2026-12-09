@@ -4,7 +4,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::collision::{
-    CollisionDetector, CollisionSolver, HardBodySolver, JacobiPositionalCorrectionSolver,
+    CollisionDetector, CollisionSolver, JacobiPositionalCorrectionSolver,
     PbdSolver, PositionalCorrectionSolver, RelaxedPbdSolver, SolverError, SpatialHashDetector,
 };
 use crate::core::{Agent, WorldBounds};
@@ -178,19 +178,15 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     let pbd_1 = PbdSolver::new(1).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_2 = PbdSolver::new(2).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let pbd_4 = PbdSolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let hard_body_4 = HardBodySolver::new(4).map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let hard_body_8 = HardBodySolver::new(8).map_err(|_| BenchmarkError::InvalidConfiguration)?;
     let relaxed_pbd = RelaxedPbdSolver::new(config.pbd_iterations, config.relaxation)
         .map_err(|_| BenchmarkError::InvalidConfiguration)?;
-    let solvers: [(&str, &dyn CollisionSolver); 9] = [
+    let solvers: [(&str, &dyn CollisionSolver); 7] = [
         ("NoCollision", &no_collision),
         ("PositionalCorrection", &positional),
         ("JacobiPositionalCorrection_4", &jacobi),
         ("PBD_1", &pbd_1),
         ("PBD_2", &pbd_2),
         ("PBD_4", &pbd_4),
-        ("HardBody_4", &hard_body_4),
-        ("HardBody_8", &hard_body_8),
         ("RelaxedPBD", &relaxed_pbd),
     ];
     let mut results = Vec::new();
@@ -296,8 +292,8 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
     }
 
     Ok(BenchmarkReport {
-        format_version: 6,
-        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. HardBody variants (4, 8) re-detect contacts on every iteration to include pairs created by earlier corrections. PositionalCorrection performs one sequential pass. JacobiPositionalCorrection_4 performs four snapshot-based simultaneous correction iterations; when an agent's accumulated displacement cancels to zero, a deterministic largest-contact fallback breaks the symmetric deadlock. RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; resolved_initial_pairs counts initial pairs absent from the final state; persistent_initial_pairs counts initial pairs still overlapping; newly_created_pairs counts final pairs absent initially. remaining_overlaps is the sum of persistent_initial_pairs and newly_created_pairs; unresolved_pairs applies the configured penetration tolerance to all final overlaps. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
+        format_version: 7,
+        methodology: "Single-threaded; deterministic initial state; every case starts from an identical snapshot. NoCollision is the control: it executes no detector and no solver work, so detection time is zero and resolution time is the no-op call overhead. PBD variants (1, 2, 4) re-detect contacts every iteration. PositionalCorrection performs one sequential pass. JacobiPositionalCorrection_4 performs four snapshot-based simultaneous correction iterations; when an agent's accumulated displacement cancels to zero, a deterministic largest-contact fallback breaks the symmetric deadlock. RelaxedPBD remains configurable. Detection is an isolated diagnostic measurement; resolution and total_collision_processing both report the solver wall time, which includes all internal detections. The isolated detection sample is not added again to the solver time. collision_pairs counts initial overlaps; resolved_initial_pairs counts initial pairs absent from the final state; persistent_initial_pairs counts initial pairs still overlapping; newly_created_pairs counts final pairs absent initially. remaining_overlaps is the sum of persistent_initial_pairs and newly_created_pairs; unresolved_pairs applies the configured penetration tolerance to all final overlaps. Percentiles use nearest-rank ceil((n-1)*p). Quality evaluation is outside timed regions. ImpulseSolver is excluded because this positional benchmark does not model timestep/integration. Processing-rate equivalent is not rendered FPS. Memory includes estimated agent storage plus process RSS current and peak snapshots where supported.".to_owned(),
         results,
     })
 }
@@ -436,8 +432,8 @@ mod tests {
             ..BenchmarkConfig::default()
         };
         let report = run_benchmark(&config).unwrap();
-        assert_eq!(report.format_version, 6);
-        assert_eq!(report.results.len(), 9);
+        assert_eq!(report.format_version, 7);
+        assert_eq!(report.results.len(), 7);
         let names: Vec<_> = report
             .results
             .iter()
@@ -452,8 +448,6 @@ mod tests {
                 "PBD_1",
                 "PBD_2",
                 "PBD_4",
-                "HardBody_4",
-                "HardBody_8",
                 "RelaxedPBD",
             ]
         );
@@ -482,8 +476,6 @@ mod tests {
                 "PBD_1" => assert_eq!(result.solver_iterations, Some(1)),
                 "PBD_2" => assert_eq!(result.solver_iterations, Some(2)),
                 "PBD_4" => assert_eq!(result.solver_iterations, Some(4)),
-                "HardBody_4" => assert_eq!(result.solver_iterations, Some(4)),
-                "HardBody_8" => assert_eq!(result.solver_iterations, Some(8)),
                 "RelaxedPBD" => {
                     assert_eq!(result.solver_iterations, Some(4));
                     assert_eq!(result.relaxation_factor, Some(0.65));
