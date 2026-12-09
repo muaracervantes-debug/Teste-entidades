@@ -37,9 +37,20 @@ cargo run --release -- --benchmark resultados.json
 
 ### Iniciar benchmark no Windows
 
-Basta dar dois cliques em `Executar-Benchmark.bat), na pasta do projeto. O arquivo compila em modo release e executa o benchmark completo para 1.000, 10.000, 50.000 e 100.000 agentes. O resultado sera salvo como `benchmark-results.json` na mesma pasta. A janela permanece aberta ao final para mostrar o resultado ou eventuais erros.
+Basta dar dois cliques em `Benchmark-Overlap-Resolution.bat`, na pasta do projeto. O arquivo compila em modo release e executa o benchmark completo para 1.000, 10.000, 50.000 e 100.000 agentes. O resultado sera salvo como `benchmark-results.json` na mesma pasta. A janela permanece aberta ao final para mostrar o resultado ou eventuais erros.
 
 Requisito: Rust 1.87 ou superior instalado e disponivel no PATH (`cargo`).
+
+## Benchmarks separados por etapa
+
+Cada etapa possui seu proprio arquivo de inicializacao:
+
+- `Benchmark-Broadphase.bat`: estudo atual do SpatialHash; futuramente podera incluir outras tecnicas de broadphase.
+- `Benchmark-Narrow-Phase.bat`: reservado; ainda sem benchmark configurado.
+- `Benchmark-Overlap-Resolution.bat`: benchmark atual dos metodos de overlap resolution.
+- `Benchmark-Local-Collision-Avoidance.bat`: reservado; ainda sem benchmark configurado.
+
+Os arquivos reservados apenas identificam as etapas e nao executam testes.
 
 ## Deteccao de colisoes (M3)
 
@@ -54,14 +65,15 @@ A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spat
 
 ### Estudo de tamanho das celulas do SpatialHash
 
-Para comparar a broadphase sem executar os solvers, rode:
+Para comparar a broadphase sem executar os solvers, rode `Benchmark-Broadphase.bat` ou o comando abaixo:
 
 ```powershell
 cargo run --release -- --spatial-hash-study
 ```
 
 O estudo gera `spatial-hash-study.json` com 60 casos (3 cenarios × 4 populacoes × 5 tamanhos de celula: 5, 10, 15, 20 e 30). Cada caso usa um aquecimento e cinco repeticoes. O relatorio registra tempo medio, minimo, maximo, p50, p95, celulas ocupadas, insercoes totais, pares candidatos unicos, colisões confirmadas e ocupacao maxima. A medicao inclui a instrumentacao dos contadores; compare os tamanhos de celula dentro do mesmo estudo e nao diretamente com os tempos do benchmark principal.
-\n## Solvers (M4)
+
+## Solvers (M4)
 
 - `PositionalCorrectionSolver`: uma passagem sequencial sobre os contatos detectados no inicio.
 - `JacobiPositionalCorrectionSolver`: quatro iteracoes no benchmark; acumula correcoes calculadas a partir do mesmo snapshot e aplica os deslocamentos simultaneamente. Se as correcoes de um agente se cancelarem exatamente, aplica a maior correcao individual, com desempate deterministico, para evitar que agentes internos fiquem congelados em grades simetricas.
