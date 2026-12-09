@@ -32,12 +32,27 @@ impl SpatialHashDetector {
     }
 }
 
-impl CollisionDetector for SpatialHashDetector {
-    fn detect(&self, world: &World) -> Result<Vec<CollisionPair>, DetectionError> {
+/// Contadores internos para diagnosticar o custo da broadphase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpatialHashStats {
+    pub occupied_cells: usize,
+    pub total_insertions: usize,
+    pub candidate_pairs: usize,
+    pub confirmed_collisions: usize,
+    pub max_cell_occupancy: usize,
+}
+
+impl SpatialHashDetector {
+    /// Executa a deteccao e retorna contadores da estrutura espacial.
+    pub fn detect_with_stats(
+        &self,
+        world: &World,
+    ) -> Result<(Vec<CollisionPair>, SpatialHashStats), DetectionError> {
         let size = f64::from(self.cell_size);
         let mut cells: HashMap<(i64, i64), Vec<usize>> =
             HashMap::with_capacity(world.len().saturating_mul(2));
         let mut bounds = Vec::with_capacity(world.len());
+        let mut total_insertions = 0usize;
 
         for (index, agent) in world.agents().iter().enumerate() {
             let x = f64::from(agent.position.x);
@@ -54,19 +69,18 @@ impl CollisionDetector for SpatialHashDetector {
                 let mut cy = min_y;
                 loop {
                     cells.entry((cx, cy)).or_default().push(index);
-                    if cy == max_y {
-                        break;
-                    }
+                    total_insertions = total_insertions.saturating_add(1);
+                    if cy == max_y { break; }
                     cy = cy.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
                 }
-                if cx == max_x {
-                    break;
-                }
+                if cx == max_x { break; }
                 cx = cx.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
             }
         }
 
+        let max_cell_occupancy = cells.values().map(Vec::len).max().unwrap_or(0);
         let mut pairs = Vec::new();
+        let mut candidate_pairs = 0usize;
         for (&(cell_x, cell_y), indices) in &cells {
             for i in 0..indices.len() {
                 for j in (i + 1)..indices.len() {
@@ -77,6 +91,7 @@ impl CollisionDetector for SpatialHashDetector {
                     if cell_x != a_min_x.max(b_min_x) || cell_y != a_min_y.max(b_min_y) {
                         continue;
                     }
+                    candidate_pairs = candidate_pairs.saturating_add(1);
                     if overlaps(world, a, b) {
                         pairs.push(CollisionPair { a, b });
                     }
@@ -84,7 +99,20 @@ impl CollisionDetector for SpatialHashDetector {
             }
         }
         pairs.sort_unstable();
-        Ok(pairs)
+        let stats = SpatialHashStats {
+            occupied_cells: cells.len(),
+            total_insertions,
+            candidate_pairs,
+            confirmed_collisions: pairs.len(),
+            max_cell_occupancy,
+        };
+        Ok((pairs, stats))
+    }
+}
+
+impl CollisionDetector for SpatialHashDetector {
+    fn detect(&self, world: &World) -> Result<Vec<CollisionPair>, DetectionError> {
+        self.detect_with_stats(world).map(|(pairs, _)| pairs)
     }
 }
 
