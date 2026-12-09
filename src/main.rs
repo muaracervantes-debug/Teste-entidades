@@ -84,7 +84,8 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--spatial-hash-study") {
+    let command = args.next();
+    if command.as_deref() == Some("--spatial-hash-study") {
         let output = args
             .next()
             .map(PathBuf::from)
@@ -93,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    if args.next().as_deref() == Some("--benchmark") {
+    if command.as_deref() == Some("--benchmark") {
         let output = args
             .next()
             .map(PathBuf::from)
