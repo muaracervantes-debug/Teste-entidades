@@ -11,4 +11,4 @@ pub use solver::{
     CollisionSolver, HardBodySolver, ImpulseSolver, JacobiPositionalCorrectionSolver, PbdSolver,
     PositionalCorrectionSolver, RelaxedPbdSolver, SolverConfigError, SolverError, SolverStats,
 };
-pub use spatial_hash::SpatialHashDetector;
+pub use spatial_hash::{SpatialHashDetector, SpatialHashStats};
