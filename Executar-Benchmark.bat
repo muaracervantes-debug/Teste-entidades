@@ -38,13 +38,13 @@ set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" goto error
 
 rem Confirma que o executavel gerou o formato esperado pela branch atual.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$r = Get-Content -Raw -LiteralPath 'benchmark-results.json' | ConvertFrom-Json; if ($r.format_version -ne 6) { Write-Error ('Formato inesperado: ' + $r.format_version + '. Esperado: 6.'); exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$r = Get-Content -Raw -LiteralPath 'benchmark-results.json' | ConvertFrom-Json; if ($r.format_version -ne 7) { Write-Error ('Formato inesperado: ' + $r.format_version + '. Esperado: 7.'); exit 1 }"
 set "RESULT=%ERRORLEVEL%"
 
 if not "%RESULT%"=="0" goto error
 
 echo.
-echo [OK] Benchmark concluido e validado (format_version 6).
+echo [OK] Benchmark concluido e validado (format_version 7).
 echo Relatorio: %~dp0benchmark-results.json
 goto finish
 
