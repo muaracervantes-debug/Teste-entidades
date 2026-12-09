@@ -576,6 +576,29 @@ mod tests {
     }
 
     #[test]
+    fn jacobi_snapshot_corrections_cancel_for_symmetric_interior_agent() {
+        let mut agents = Vec::new();
+        for row in 0..3 {
+            for column in 0..3 {
+                agents.push(Agent::new(
+                    Vec2::new(column as f32 * 7.5, row as f32 * 7.5),
+                    5.0,
+                    1.0,
+                ));
+            }
+        }
+        let mut world = World::new(agents);
+        let center_before = world.agents()[4].position;
+
+        JacobiPositionalCorrectionSolver::new(1)
+            .unwrap()
+            .solve(&mut world, &BruteForceDetector)
+            .unwrap();
+
+        assert_eq!(world.agents()[4].position, center_before);
+    }
+
+    #[test]
     fn relaxed_pbd_redetects_contacts_each_iteration() {
         let detector = CountingDetector::new();
         let mut world = World::new(vec![

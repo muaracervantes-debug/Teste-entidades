@@ -35,7 +35,9 @@ impl SpatialHashDetector {
 impl CollisionDetector for SpatialHashDetector {
     fn detect(&self, world: &World) -> Result<Vec<CollisionPair>, DetectionError> {
         let size = f64::from(self.cell_size);
-        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        let mut cells: HashMap<(i64, i64), Vec<usize>> =
+            HashMap::with_capacity(world.len().saturating_mul(2));
+        let mut bounds = Vec::with_capacity(world.len());
 
         for (index, agent) in world.agents().iter().enumerate() {
             let x = f64::from(agent.position.x);
@@ -45,6 +47,7 @@ impl CollisionDetector for SpatialHashDetector {
             let max_x = Self::cell_coord(x + r, size)?;
             let min_y = Self::cell_coord(y - r, size)?;
             let max_y = Self::cell_coord(y + r, size)?;
+            bounds.push((min_x, max_x, min_y, max_y));
 
             let mut cx = min_x;
             loop {
@@ -63,26 +66,25 @@ impl CollisionDetector for SpatialHashDetector {
             }
         }
 
-        let mut candidates = Vec::new();
-        for indices in cells.values() {
+        let mut pairs = Vec::new();
+        for (&(cell_x, cell_y), indices) in &cells {
             for i in 0..indices.len() {
                 for j in (i + 1)..indices.len() {
                     let a = indices[i];
                     let b = indices[j];
-                    if a != b {
-                        candidates.push(if a < b {
-                            CollisionPair { a, b }
-                        } else {
-                            CollisionPair { a: b, b: a }
-                        });
+                    let (a_min_x, _, a_min_y, _) = bounds[a];
+                    let (b_min_x, _, b_min_y, _) = bounds[b];
+                    if cell_x != a_min_x.max(b_min_x) || cell_y != a_min_y.max(b_min_y) {
+                        continue;
+                    }
+                    if overlaps(world, a, b) {
+                        pairs.push(CollisionPair { a, b });
                     }
                 }
             }
         }
-        candidates.sort_unstable();
-        candidates.dedup();
-        candidates.retain(|pair| overlaps(world, pair.a, pair.b));
-        Ok(candidates)
+        pairs.sort_unstable();
+        Ok(pairs)
     }
 }
 

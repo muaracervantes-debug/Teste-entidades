@@ -14,6 +14,12 @@ pub struct QualityMetrics {
     pub collision_pairs: usize,
     /// Pares sobrepostos no estado final avaliado.
     pub remaining_overlaps: usize,
+    /// Pares presentes inicialmente que deixaram de se sobrepor.
+    pub resolved_initial_pairs: usize,
+    /// Pares presentes inicialmente que continuam sobrepostos.
+    pub persistent_initial_pairs: usize,
+    /// Pares que nao existiam inicialmente e surgiram durante a resolucao.
+    pub newly_created_pairs: usize,
     /// Quantidade de agentes distintos que participam de ao menos uma sobreposicao.
     pub overlapping_agents: usize,
     pub unresolved_pairs: usize,
@@ -75,9 +81,16 @@ pub fn evaluate_quality_transition(
     detector: &dyn CollisionDetector,
     tolerance: f64,
 ) -> Result<QualityMetrics, MetricsError> {
-    let initial_pairs = detector.detect(initial_world)?.len();
+    let initial_pairs = detector.detect(initial_world)?;
+    let final_pairs = detector.detect(final_world)?;
+    let initial_set: std::collections::HashSet<_> = initial_pairs.iter().copied().collect();
+    let final_set: std::collections::HashSet<_> = final_pairs.iter().copied().collect();
+
     let mut final_metrics = evaluate_quality_with_tolerance(final_world, detector, tolerance)?;
-    final_metrics.collision_pairs = initial_pairs;
+    final_metrics.collision_pairs = initial_set.len();
+    final_metrics.persistent_initial_pairs = initial_set.intersection(&final_set).count();
+    final_metrics.resolved_initial_pairs = initial_set.difference(&final_set).count();
+    final_metrics.newly_created_pairs = final_set.difference(&initial_set).count();
     Ok(final_metrics)
 }
 
@@ -123,6 +136,9 @@ pub fn evaluate_quality_with_tolerance(
     Ok(QualityMetrics {
         collision_pairs: count,
         remaining_overlaps: count,
+        resolved_initial_pairs: 0,
+        persistent_initial_pairs: 0,
+        newly_created_pairs: 0,
         overlapping_agents: overlapping_agents.len(),
         unresolved_pairs: unresolved,
         mean_penetration: if count == 0 {
@@ -189,7 +205,47 @@ mod tests {
                 .unwrap();
         assert_eq!(metrics.collision_pairs, 1);
         assert_eq!(metrics.remaining_overlaps, 0);
+        assert_eq!(metrics.resolved_initial_pairs, 1);
+        assert_eq!(metrics.persistent_initial_pairs, 0);
+        assert_eq!(metrics.newly_created_pairs, 0);
         assert_eq!(metrics.unresolved_pairs, 0);
+    }
+
+    #[test]
+    fn transition_metrics_separate_resolved_persistent_and_new_pairs() {
+        let initial = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(3.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(20.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(23.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(40.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(60.0, 0.0), 2.0, 1.0),
+        ]);
+        let final_world = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(5.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(20.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(23.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(30.0, 0.0), 2.0, 1.0),
+            Agent::new(Vec2::new(32.0, 0.0), 2.0, 1.0),
+        ]);
+        let metrics =
+            evaluate_quality_transition(&initial, &final_world, &BruteForceDetector, 0.001)
+                .unwrap();
+
+        assert_eq!(metrics.collision_pairs, 2);
+        assert_eq!(metrics.remaining_overlaps, 2);
+        assert_eq!(metrics.resolved_initial_pairs, 1);
+        assert_eq!(metrics.persistent_initial_pairs, 1);
+        assert_eq!(metrics.newly_created_pairs, 1);
+        assert_eq!(
+            metrics.resolved_initial_pairs + metrics.persistent_initial_pairs,
+            metrics.collision_pairs
+        );
+        assert_eq!(
+            metrics.persistent_initial_pairs + metrics.newly_created_pairs,
+            metrics.remaining_overlaps
+        );
     }
 
     #[test]
