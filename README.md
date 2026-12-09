@@ -51,7 +51,17 @@ Requisito: Rust 1.87 ou superior instalado e disponivel no PATH (`cargo`).
 
 A insercao do AABB completo evita depender de uma vizinhanca fixa de 3x3. O spatial hash e validado contra brute force em mundos pequenos e deterministas.
 
-## Solvers (M4)
+
+### Estudo de tamanho das celulas do SpatialHash
+
+Para comparar a broadphase sem executar os solvers, rode:
+
+```powershell
+cargo run --release -- --spatial-hash-study
+```
+
+O estudo gera `spatial-hash-study.json` com 60 casos (3 cenarios × 4 populacoes × 5 tamanhos de celula: 5, 10, 15, 20 e 30). Cada caso usa um aquecimento e cinco repeticoes. O relatorio registra tempo medio, minimo, maximo, p50, p95, celulas ocupadas, insercoes totais, pares candidatos unicos, colisões confirmadas e ocupacao maxima. A medicao inclui a instrumentacao dos contadores; compare os tamanhos de celula dentro do mesmo estudo e nao diretamente com os tempos do benchmark principal.
+\n## Solvers (M4)
 
 - `PositionalCorrectionSolver`: uma passagem sequencial sobre os contatos detectados no inicio.
 - `JacobiPositionalCorrectionSolver`: quatro iteracoes no benchmark; acumula correcoes calculadas a partir do mesmo snapshot e aplica os deslocamentos simultaneamente. Se as correcoes de um agente se cancelarem exatamente, aplica a maior correcao individual, com desempate deterministico, para evitar que agentes internos fiquem congelados em grades simetricas.
