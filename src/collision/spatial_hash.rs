@@ -70,10 +70,14 @@ impl SpatialHashDetector {
                 loop {
                     cells.entry((cx, cy)).or_default().push(index);
                     total_insertions = total_insertions.saturating_add(1);
-                    if cy == max_y { break; }
+                    if cy == max_y {
+                        break;
+                    }
                     cy = cy.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
                 }
-                if cx == max_x { break; }
+                if cx == max_x {
+                    break;
+                }
                 cx = cx.checked_add(1).ok_or(DetectionError::CellRangeOverflow)?;
             }
         }
