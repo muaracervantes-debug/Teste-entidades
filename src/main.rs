@@ -22,7 +22,11 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
             let extent = (agent_count as f32).sqrt() * 20.0 + 100.0;
             let bounds = WorldBounds::new(Vec2::ZERO, Vec2::splat(extent))?;
             let world = scenario.generate(collision_lab::ScenarioConfig {
-                agent_count, bounds, radius: 5.0, inverse_mass: 1.0, seed: 12_345,
+                agent_count,
+                bounds,
+                radius: 5.0,
+                inverse_mass: 1.0,
+                seed: 12_345,
             })?;
             for &cell_size in &cell_sizes {
                 let detector = collision_lab::SpatialHashDetector::new(cell_size)?;
@@ -66,6 +70,7 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
             }
         }
     }
+    let case_count = results.len();
     let report = serde_json::json!({
         "format_version": 1,
         "methodology": "SpatialHash broadphase diagnostic; deterministic worlds; one warmup and five timed repetitions; quality solver excluded.",
@@ -79,6 +84,15 @@ fn run_spatial_hash_study(output: PathBuf) -> Result<(), Box<dyn std::error::Err
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--spatial-hash-study") {
+        let output = args
+            .next()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("spatial-hash-study.json"));
+        run_spatial_hash_study(output)?;
+        return Ok(());
+    }
+
     if args.next().as_deref() == Some("--benchmark") {
         let output = args
             .next()
