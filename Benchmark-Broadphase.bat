@@ -21,7 +21,7 @@ echo 3 cenarios, 4 populacoes e 12 tamanhos de celula.
 echo O estudo pode levar alguns minutos.
 echo.
 
-cargo run --release -- --spatial-hash-study "spatial-hash-study.json"
+cargo run --release --bin collision-lab -- --spatial-hash-study "spatial-hash-study.json"
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" goto error
 
