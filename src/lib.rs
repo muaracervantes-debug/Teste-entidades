@@ -14,7 +14,7 @@ pub use collision::{
     BruteForceDetector, CollisionDetector, CollisionPair, CollisionSolver, DetectionError,
     HardBodySolver, ImpulseSolver, JacobiPositionalCorrectionSolver, PbdSolver,
     PositionalCorrectionSolver, RelaxedPbdSolver, SolverConfigError, SolverError, SolverStats,
-    SpatialHashDetector,
+    SpatialHashDetector, SpatialHashStats,
 };
 pub use core::{
     Agent, AgentError, GenerationError, Timestep, TimestepError, UniformWorldConfig, World,
