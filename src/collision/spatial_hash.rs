@@ -170,6 +170,26 @@ mod tests {
     }
 
     #[test]
+    fn reports_consistent_spatial_hash_statistics() {
+        let world = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 5.0, 1.0),
+            Agent::new(Vec2::new(4.0, 0.0), 5.0, 1.0),
+            Agent::new(Vec2::new(40.0, 40.0), 5.0, 1.0),
+        ]);
+        let (pairs, stats) = SpatialHashDetector::new(10.0)
+            .unwrap()
+            .detect_with_stats(&world)
+            .unwrap();
+
+        assert_eq!(stats.confirmed_collisions, pairs.len());
+        assert_eq!(pairs, BruteForceDetector.detect(&world).unwrap());
+        assert!(stats.candidate_pairs >= stats.confirmed_collisions);
+        assert!(stats.occupied_cells > 0);
+        assert!(stats.total_insertions >= world.len());
+        assert!(stats.max_cell_occupancy > 0);
+    }
+
+    #[test]
     fn rejects_invalid_cell_sizes() {
         assert_eq!(
             SpatialHashDetector::new(0.0).unwrap_err(),
