@@ -56,7 +56,7 @@ jobs:
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-results-format-v4
+          name: benchmark-results-format-v6
           path: benchmark-results.json
           if-no-files-found: error
           retention-days: 30
