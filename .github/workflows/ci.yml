@@ -2,9 +2,9 @@ name: Windows CI
 
 on:
   push:
-    branches: [main, run-jacobi-benchmark]
+    branches: [main, integration, run-jacobi-benchmark]
   pull_request:
-    branches: [main]
+    branches: [main, integration]
   workflow_dispatch:
 
 permissions:
