@@ -52,6 +52,16 @@ Cada etapa possui seu proprio arquivo de inicializacao:
 
 Os arquivos reservados apenas identificam as etapas e nao executam testes.
 
+## Estudo de alocacoes do SpatialHash
+
+Para medir alocacoes sem adicionar custo ao benchmark principal, use `Benchmark-SpatialHash-Allocations.bat` ou execute:
+
+```powershell
+cargo run --release --bin spatial-hash-alloc-study -- spatial-hash-allocations.json
+```
+
+O estudo usa um alocador global instrumentado apenas no binario diagnostico, com `cell_size = 50`, os tres cenarios estaticos, quatro populacoes (1k, 10k, 50k e 100k), um aquecimento e cinco repeticoes por caso (12 casos). O relatorio separa alocacoes, realocacoes, desalocacoes, bytes solicitados/liberados e pico adicional de memoria viva. A geracao do mundo e a serializacao do JSON ficam fora da janela medida. O binario e isolado para que a instrumentacao nao altere a execucao do benchmark principal.
+
 ## Deteccao de colisoes (M3)
 
 - `CollisionDetector`: contrato comum de deteccao.
