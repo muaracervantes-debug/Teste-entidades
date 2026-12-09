@@ -148,7 +148,7 @@ mod tests {
         ]);
         for cell_size in [
             0.25, 1.0, 5.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0,
-       ] {
+        ] {
             assert_matches_reference(&world, cell_size);
         }
     }
