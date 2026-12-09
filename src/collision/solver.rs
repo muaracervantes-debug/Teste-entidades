@@ -186,11 +186,8 @@ impl CollisionSolver for JacobiPositionalCorrectionSolver {
                     correction_b,
                 );
             }
-            for (index, (agent, mut delta)) in world
-                .agents_mut()
-                .iter_mut()
-                .zip(accumulated)
-                .enumerate()
+            for (index, (agent, mut delta)) in
+                world.agents_mut().iter_mut().zip(accumulated).enumerate()
             {
                 // Em redes simetricas, correcoes opostas podem cancelar exatamente.
                 // Nesse caso, aplica-se a maior correcao individual, com desempate
@@ -780,7 +777,6 @@ mod tests {
         assert_eq!(stats.corrections_applied, 1);
         assert!((world.agents()[1].position.x - world.agents()[0].position.x - 4.0).abs() < 1e-5);
     }
-
 
     #[test]
     fn hard_body_redetects_pairs_created_by_previous_corrections() {
