@@ -26,7 +26,12 @@ cargo run --release --features desktop --bin gpu-visualization -- %POPULATION%
 
 if errorlevel 1 (
     echo.
-    echo ERRO: GPU-2 terminou com falha.
+    echo ERRO: GPU-2 terminou com falha. Codigo: %errorlevel%
+    echo.
     pause
     exit /b 1
 )
+
+echo.
+echo GPU-2 encerrou sem retornar erro.
+pause
