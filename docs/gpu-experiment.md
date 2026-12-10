@@ -52,9 +52,26 @@ A comparacao CPU/GPU e um microbenchmark de integracao simples, nao uma conclusa
 
 ## GPU-2 — Visualizacao
 
-- Usar winit + wgpu para abrir uma janela.
-- Renderizar entidades por instancing ou outra abordagem em lote.
-- Manter a renderizacao fora do benchmark headless de colisao.
+Prototipo implementado em `src/bin/gpu_visualization.rs`.
+
+- Abre uma janela com `winit` e apresenta frames com `wgpu`.
+- Faz o upload do estado inicial uma unica vez para um storage buffer residente na GPU.
+- Atualiza posicoes em compute shader a cada frame, com timestep fixo de 1/60 s e wrap nas bordas.
+- Renderiza as entidades por instancing: seis vertices por instancia, sem criar geometria individual na CPU.
+- O mesmo buffer de entidades e compartilhado entre compute e vertex shader. Nao ha readback de posicoes por frame.
+- Populacao padrao: 100.000; argumento opcional permite testar outra populacao entre 1 e 1.000.000.
+- Barra de titulo informa FPS aproximado. Espaco pausa/retoma e Esc fecha.
+- O caminho headless e os benchmarks de colisao nao sao alterados.
+
+Executar pelo terminal:
+
+```bash
+cargo run --release --features desktop --bin gpu-visualization
+```
+
+Ou executar `run-gpu-visualization.bat`. Para escolher a populacao, passe um numero como argumento, por exemplo `run-gpu-visualization.bat 50000`.
+
+Este prototipo valida o fluxo de simulacao e renderizacao residentes na GPU; nao e ainda um benchmark comparativo CPU/GPU. O FPS depende do adaptador, driver, resolucao, densidade visual e sincronizacao de apresentacao. Nao ha readback continuo nem medicao isolada de tempo de compute shader.
 
 ## GPU-3 — Colisoes
 
