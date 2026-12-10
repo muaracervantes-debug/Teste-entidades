@@ -77,11 +77,34 @@ Ou executar `run-gpu-visualization.bat`. Para escolher a populacao, passe um num
 
 Este prototipo valida o fluxo de simulacao e renderizacao residentes na GPU; nao e ainda um benchmark comparativo CPU/GPU. O FPS depende do adaptador, driver, resolucao, densidade visual e sincronizacao de apresentacao. Nao ha readback continuo nem medicao isolada de tempo de compute shader.
 
-## GPU-3 — Colisoes
+## GPU-3A — Broadphase Spatial Hash
 
-- Investigar broadphase, narrow phase e overlap resolution em GPU.
-- So implementar depois de validar movimento e layout de dados.
-- Comparar qualidade e determinismo com os algoritmos CPU existentes.
+Implementado em `src/bin/gpu_broadphase.rs`, sem alterar a simulacao ou a visualizacao GPU-2.
+
+- O primeiro dispatch calcula a celula de cada entidade e insere seu indice em uma tabela hash GPU.
+- O segundo dispatch consulta as nove celulas vizinhas e produz pares candidatos unicos, sempre com `i < j`.
+- Colisao de chaves hash e tratada comparando as coordenadas reais das celulas armazenadas.
+- Tabela com 262.144 buckets e capacidade de 8 entidades por bucket; cada entidade pode emitir ate 72 candidatos.
+- Qualquer overflow de bucket ou de candidatos invalida o caso, sem aceitar resultados truncados.
+- Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repeticoes GPU.
+- Compara exatamente o conjunto de pares da GPU com uma referencia CPU Spatial Hash.
+- Gera `gpu-broadphase-results.json` por padrao; um caminho alternativo pode ser passado como primeiro argumento.
+
+Executar:
+
+```bash
+cargo run --release --features desktop --bin gpu-broadphase
+```
+
+Ou executar `run-gpu-broadphase.bat`.
+
+A medicao GPU ponta a ponta inclui zeragem dos contadores, dispatches, copia e readback. Nao e uma medicao isolada do tempo de shader. A referencia CPU e uma implementacao espacial e serve para validar os pares, nao como comparacao de desempenho equivalente.
+
+## GPU-3 — Proximas etapas
+
+- GPU-3A: broadphase Spatial Hash implementado; requer execucao local e analise do JSON.
+- GPU-3B: narrow phase Circle-Circle, apos validacao GPU-3A.
+- GPU-3C: overlap resolution Jacobi-style, apos validacao GPU-3B.
 
 ## Regras metodologicas
 
