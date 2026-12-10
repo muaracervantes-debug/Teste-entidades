@@ -64,6 +64,7 @@ Prototipo implementado em `src/bin/gpu_visualization.rs`.
 - O mesmo buffer de entidades e compartilhado entre compute e vertex shader. Nao ha readback de posicoes por frame.
 - Populacao padrao: 100.000; argumento opcional permite testar outra populacao entre 1 e 1.000.000.
 - Barra de titulo informa FPS aproximado. Espaco pausa/retoma e Esc fecha. FPS mede renderizacao; a simulacao avanca a 60 passos por segundo quando o sistema consegue acompanhar.
+- Ao encerrar a janela, grava `gpu-visualization-results.json` com populacao, adaptador/backend, duracao, tempo pausado, frames apresentados, FPS medio, passos de simulacao, UPS medio e timestep. Um segundo argumento do binario permite escolher outro caminho.
 - O caminho headless e os benchmarks de colisao nao sao alterados.
 
 Executar pelo terminal:
