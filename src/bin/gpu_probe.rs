@@ -13,9 +13,9 @@ fn main() {
 
 async fn run_probe() -> Result<(), Box<dyn Error>> {
     println!("Collision Lab | GPU-0 probe");
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
 
-    let adapters = instance.enumerate_adapters(wgpu::Backends::all());
+    let adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
     if adapters.is_empty() {
         return Err("nenhum adaptador wgpu foi encontrado; verifique drivers e suporte a Vulkan/DirectX/Metal".into());
     }
@@ -34,6 +34,7 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
             compatible_surface: None,
+            apply_limit_buckets: false,
         })
         .await
         .map_err(|error| format!("nao foi possivel selecionar um adaptador: {error}"))?;
@@ -52,6 +53,8 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
             required_limits: wgpu::Limits::default(),
             memory_hints: wgpu::MemoryHints::default(),
             trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
         })
         .await
         .map_err(|error| format!("nao foi possivel criar o device: {error}"))?;
@@ -107,8 +110,8 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
     let pipeline_layout =
         device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gpu-probe-pipeline-layout"),
-            bind_group_layouts: &[&bind_group_layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
         });
 
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -158,7 +161,7 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
 
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: None,
         })
         .map_err(|error| format!("erro ao aguardar a execucao GPU: {error}"))?;
@@ -168,7 +171,7 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("nao foi possivel receber o resultado do readback: {error}"))?
         .map_err(|error| format!("falha ao mapear o buffer de readback: {error}"))?;
 
-    let mapped = slice.get_mapped_range();
+    let mapped = slice.get_mapped_range()?;
     let result = u32::from_le_bytes(mapped[0..4].try_into()?);
     drop(mapped);
     readback.unmap();
