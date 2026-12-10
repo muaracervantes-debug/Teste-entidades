@@ -30,6 +30,8 @@ struct App {
     gpu: Option<GpuState>,
     paused: bool,
     last_fps_update: Instant,
+    last_frame_time: Instant,
+    simulation_accumulator: f64,
     frames_since_update: u32,
     initialization_error: Option<String>,
 }
@@ -58,6 +60,8 @@ impl App {
             gpu: None,
             paused: false,
             last_fps_update: Instant::now(),
+            last_frame_time: Instant::now(),
+            simulation_accumulator: 0.0,
             frames_since_update: 0,
             initialization_error: None,
         }
@@ -91,6 +95,7 @@ impl ApplicationHandler for App {
                 );
                 println!("Espaco: pausar/retomar | Esc: fechar");
                 self.gpu = Some(gpu);
+                self.last_frame_time = Instant::now();
                 self.window = Some(window);
             }
             Err(error) => {
@@ -141,7 +146,23 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 if let Some(gpu) = self.gpu.as_mut() {
-                    match gpu.render(!self.paused) {
+                    let now = Instant::now();
+                    let frame_delta = now
+                        .duration_since(self.last_frame_time)
+                        .as_secs_f64()
+                        .min(0.25);
+                    self.last_frame_time = now;
+
+                    let simulation_steps = if self.paused {
+                        0
+                    } else {
+                        self.simulation_accumulator += frame_delta;
+                        let steps = (self.simulation_accumulator / f64::from(DT)).floor() as u32;
+                        self.simulation_accumulator -= f64::from(steps) * f64::from(DT);
+                        steps
+                    };
+
+                    match gpu.render(simulation_steps) {
                         Ok(()) => {
                             self.frames_since_update += 1;
                             let elapsed = self.last_fps_update.elapsed();
@@ -468,7 +489,7 @@ impl GpuState {
         self.surface.configure(&self.device, &self.config);
     }
 
-    fn render(&mut self, simulate: bool) -> Result<(), &'static str> {
+    fn render(&mut self, simulation_steps: u32) -> Result<(), &'static str> {
         let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
@@ -492,14 +513,16 @@ impl GpuState {
                 label: Some("gpu-2-frame-encoder"),
             });
 
-        if simulate {
+        if simulation_steps > 0 {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("gpu-2-movement-pass"),
+                label: Some("gpu-2-fixed-timestep-movement-pass"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.compute_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            for _ in 0..simulation_steps {
+                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
         }
 
         {
