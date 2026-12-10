@@ -281,9 +281,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("spatial-hash-bind-group"),
+        let insert_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spatial-hash-insert-bind-group"),
             layout: &insert_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: bucket_counts_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: bucket_entries_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: overflow_buffer.as_entire_binding() },
+            ],
+        });
+        let candidate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spatial-hash-candidate-bind-group"),
+            layout: &candidate_pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: bucket_counts_buffer.as_entire_binding() },
@@ -311,7 +321,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&insert_pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
+                pass.set_bind_group(0, &insert_bind_group, &[]);
                 pass.dispatch_workgroups(population.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1);
             }
             {
@@ -320,7 +330,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&candidate_pipeline);
-                pass.set_bind_group(0, &bind_group, &[]);
+                pass.set_bind_group(0, &candidate_bind_group, &[]);
                 pass.dispatch_workgroups(population.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1);
             }
             let counts_offset = 0;
