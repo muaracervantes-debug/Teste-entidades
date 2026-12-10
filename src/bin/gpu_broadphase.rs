@@ -537,7 +537,7 @@ fn map_readback<'a>(
     device: &'a wgpu::Device,
     buffer: &'a wgpu::Buffer,
     submission: Option<wgpu::SubmissionIndex>,
-) -> Result<wgpu::BufferView<'a>, Box<dyn Error>> {
+) -> Result<wgpu::BufferView, Box<dyn Error>> {
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
