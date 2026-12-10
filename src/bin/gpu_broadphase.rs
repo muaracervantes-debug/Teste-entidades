@@ -1,4 +1,5 @@
 use serde::Serialize;
+use wgpu::util::DeviceExt;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
