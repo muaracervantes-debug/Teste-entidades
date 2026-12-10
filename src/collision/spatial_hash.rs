@@ -51,8 +51,7 @@ impl SpatialHashDetector {
         let size = f64::from(self.cell_size);
         // A comparacao final de armazenamento selecionou N/16 como melhor
         // compromisso entre tempo de deteccao e volume de alocacoes.
-        let mut cells: HashMap<(i64, i64), Vec<usize>> =
-            HashMap::with_capacity(world.len() / 16);
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(world.len() / 16);
         let mut bounds = Vec::with_capacity(world.len());
         let mut total_insertions = 0usize;
 
