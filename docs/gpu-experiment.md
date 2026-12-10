@@ -126,8 +126,8 @@ A medicao GPU ponta a ponta inclui broadphase, narrow phase, copia e readback. A
 ## GPU-3 — Proximas etapas
 
 - GPU-3A: broadphase Spatial Hash implementado e validado localmente para as quatro populacoes.
-- GPU-3B: narrow phase Circle-Circle implementado; aguarda CI e execucao local com comparacao do JSON.
-- GPU-3C: overlap resolution Jacobi-style, somente apos validacao GPU-3B.
+- GPU-3B: narrow phase Circle-Circle implementado e validado localmente para 1.000, 10.000, 50.000 e 100.000 entidades, com pares candidatos e colisões confirmadas idênticos à referência CPU.
+- GPU-3C: protótipo isolado de overlap resolution Jacobi-style implementado; aguarda CI e execução local.
 
 ## Regras metodologicas
 
@@ -142,3 +142,26 @@ A medicao GPU ponta a ponta inclui broadphase, narrow phase, copia e readback. A
 ## Criterio para avancar
 
 GPU-1 so deve ser avaliado apos execucao local, verificacao do JSON e validacao numerica aprovada para as quatro populacoes. O proximo passo e analisar os custos de transferencia e sincronizacao antes de considerar otimizacoes ou GPU-2.
+
+## GPU-3C — Overlap resolution Jacobi-style
+
+Implementado em `src/bin/gpu_overlap_resolution.rs`, sem alterar GPU-3A, GPU-3B ou a visualização GPU-2.
+
+- O conjunto inicial de contatos é produzido pela referência CPU Spatial Hash + Circle-Circle. Isso isola a etapa de overlap resolution; broadphase e narrow phase não fazem parte da medição GPU-3C.
+- Executa oito iterações Jacobi-style. Em cada iteração, todos os contatos calculam correções usando o mesmo snapshot de posições.
+- Cada contato divide a correção de penetração igualmente entre as duas entidades, com fator de relaxamento 0,8.
+- As correções por entidade são acumuladas com atomics inteiros em ponto fixo (escala 1.000.000), evitando depender de suporte a atomic float. Um dispatch separado aplica todas as correções simultaneamente.
+- CPU e GPU usam o mesmo conjunto fixo de contatos, as mesmas oito iterações, fator de relaxamento e quantização. O teste compara posições finais com tolerância absoluta de 0,00002 e também compara a quantidade de contatos ainda sobrepostos.
+- Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repetições.
+- O JSON registra hardware, quantidade inicial de contatos, contatos ainda sobrepostos, erro máximo de posição e tempos CPU/GPU.
+- JSON padrão: `gpu-overlap-resolution-results.json`; um caminho alternativo pode ser passado como primeiro argumento.
+
+Executar:
+
+```bash
+cargo run --release --features desktop --bin gpu-overlap-resolution
+```
+
+Ou executar `run-gpu-overlap-resolution.bat`.
+
+A medição GPU ponta a ponta inclui upload das posições, oito iterações (zeragem, acumulação e aplicação) e readback. Não há GPU timestamp queries, portanto não é reportado o tempo isolado dos shaders. A lista fixa de contatos é intencional nesta etapa: a atualização da broadphase/narrow phase entre iterações será avaliada na integração posterior, não neste teste isolado.
