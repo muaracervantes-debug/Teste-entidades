@@ -17,6 +17,14 @@ Investigar se transferir a atualizacao em massa das entidades para a GPU reduz o
 
 ### GPU-0 — Validacao do ambiente
 
+O primeiro utilitario foi adicionado em `src/bin/gpu_probe.rs`. Para compilar e executar em uma maquina com drivers instalados:
+
+```bash
+cargo run --release --features desktop --bin gpu-probe
+```
+
+O comando lista os adaptadores, seleciona o de maior desempenho, cria um device, executa um compute shader que transforma `41` em `42` e faz readback para validar o resultado. A execucao exige um adaptador acessivel; a compilacao pode ser feita sem executar o probe.
+
 1. Enumerar adaptadores disponiveis via wgpu.
 2. Registrar nome, fabricante, tipo de dispositivo, backend e limites relevantes.
 3. Criar um device e executar um compute shader minimo.
