@@ -107,7 +107,7 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
     let pipeline_layout =
         device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gpu-probe-pipeline-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[&bind_group_layout],
             push_constant_ranges: &[],
         });
 
