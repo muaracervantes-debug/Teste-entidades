@@ -215,6 +215,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut encode_times = Vec::with_capacity(REPETITIONS);
         let mut compute_readback_times = Vec::with_capacity(REPETITIONS);
         let mut end_to_end_times = Vec::with_capacity(REPETITIONS);
+        let mut final_cpu_agents = Vec::new();
         let mut final_gpu_agents = Vec::new();
 
         for run_index in 0..(WARMUPS + REPETITIONS) {
@@ -297,11 +298,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 encode_times.push(encode_elapsed.as_nanos());
                 compute_readback_times.push(compute_readback_elapsed.as_nanos());
                 end_to_end_times.push(end_to_end_elapsed.as_nanos());
+                final_cpu_agents = cpu_agents;
                 final_gpu_agents = gpu_agents;
             }
         }
 
-        let validation = validate(&initial, &final_gpu_agents)?;
+        let validation = validate(&final_cpu_agents, &final_gpu_agents)?;
         println!(
             "  validacao: {} | erro maximo: {:.8e} | CPU mediana: {:.3} ms | GPU total mediana: {:.3} ms",
             if validation.passed { "OK" } else { "FALHOU" },
@@ -416,25 +418,22 @@ fn decode_agents(bytes: &[u8], agents: &mut [Agent]) {
     }
 }
 
-fn validate(initial: &[Agent], gpu: &[Agent]) -> Result<Validation, Box<dyn Error>> {
-    if initial.len() != gpu.len() {
-        return Err("quantidade de agentes GPU difere da entrada".into());
+fn validate(cpu: &[Agent], gpu: &[Agent]) -> Result<Validation, Box<dyn Error>> {
+    if cpu.len() != gpu.len() {
+        return Err("quantidade de agentes CPU e GPU difere".into());
     }
     let mut max_error = 0.0_f32;
     const TOLERANCE: f32 = 1.0e-5;
-    for (start, actual) in initial.iter().zip(gpu) {
-        let expected_x = start.position[0] + start.velocity[0] * DT;
-        let expected_y = start.position[1] + start.velocity[1] * DT;
+    for (expected, actual) in cpu.iter().zip(gpu) {
         max_error = max_error
-            .max((expected_x - actual.position[0]).abs())
-            .max((expected_y - actual.position[1]).abs());
-        if actual.velocity != start.velocity {
-            max_error = f32::INFINITY;
-        }
+            .max((expected.position[0] - actual.position[0]).abs())
+            .max((expected.position[1] - actual.position[1]).abs())
+            .max((expected.velocity[0] - actual.velocity[0]).abs())
+            .max((expected.velocity[1] - actual.velocity[1]).abs());
     }
     Ok(Validation {
         passed: max_error <= TOLERANCE,
-        compared_agents: initial.len(),
+        compared_agents: cpu.len(),
         max_absolute_error: max_error,
         tolerance: TOLERANCE,
     })
