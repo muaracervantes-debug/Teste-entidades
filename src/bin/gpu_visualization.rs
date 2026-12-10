@@ -174,7 +174,7 @@ impl ApplicationHandler for App {
 impl GpuState {
     async fn new(window: Arc<Window>, population: usize) -> Result<Self, Box<dyn Error>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(window)?;
+        let surface = instance.create_surface(window.clone())?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -526,7 +526,7 @@ impl GpuState {
         }
 
         self.queue.submit([encoder.finish()]);
-        frame.present();
+        self.queue.present(frame);
         if reconfigure_after_present {
             self.reconfigure();
         }
