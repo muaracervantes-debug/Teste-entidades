@@ -100,11 +100,34 @@ Ou executar `run-gpu-broadphase.bat`.
 
 A medicao GPU ponta a ponta inclui zeragem dos contadores, dispatches, copia e readback. Nao e uma medicao isolada do tempo de shader. A referencia CPU e uma implementacao espacial e serve para validar os pares, nao como comparacao de desempenho equivalente.
 
+## GPU-3B — Narrow phase Circle-Circle
+
+Implementado em `src/bin/gpu_narrow_phase.rs`, mantendo GPU-3A como referencia e sem alterar os binarios anteriores.
+
+- Executa o Spatial Hash GPU-3A para gerar os pares candidatos e consome essa lista diretamente no segundo estagio.
+- A narrow phase calcula `d2 = dot(position_a - position_b, position_a - position_b)` e confirma colisao quando `d2 < (raio_a + raio_b)^2`, sem raiz quadrada.
+- Raio dos agentes: 0,0045; diametro: 0,009, consistente com o tamanho da celula do broadphase.
+- Grava uma flag por candidato no buffer GPU; readback e feito apenas para validar e produzir o JSON, nao ha resolucao de overlap.
+- A referencia CPU valida exatamente os pares candidatos e as colisoes confirmadas.
+- Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repeticoes.
+- Qualquer overflow de bucket ou candidatos invalida a populacao.
+- JSON padrao: `gpu-narrow-phase-results.json`; caminho alternativo pode ser passado como primeiro argumento.
+
+Executar:
+
+```bash
+cargo run --release --features desktop --bin gpu-narrow-phase
+```
+
+Ou criar/usar um launcher equivalente ao `run-gpu-broadphase.bat` apontando para `gpu-narrow-phase`.
+
+A medicao GPU ponta a ponta inclui broadphase, narrow phase, copia e readback. A referencia CPU mede broadphase e narrow phase em etapas separadas. O prototipo ainda nao reporta o tempo isolado do shader narrow phase, pois nao usa GPU timestamp queries. Ele valida a correção e o custo do pipeline combinado; nao faz overlap resolution.
+
 ## GPU-3 — Proximas etapas
 
-- GPU-3A: broadphase Spatial Hash implementado; requer execucao local e analise do JSON.
-- GPU-3B: narrow phase Circle-Circle, apos validacao GPU-3A.
-- GPU-3C: overlap resolution Jacobi-style, apos validacao GPU-3B.
+- GPU-3A: broadphase Spatial Hash implementado e validado localmente para as quatro populacoes.
+- GPU-3B: narrow phase Circle-Circle implementado; aguarda CI e execucao local com comparacao do JSON.
+- GPU-3C: overlap resolution Jacobi-style, somente apos validacao GPU-3B.
 
 ## Regras metodologicas
 
