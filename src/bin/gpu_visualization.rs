@@ -173,9 +173,7 @@ impl ApplicationHandler for App {
                         0
                     } else {
                         self.simulation_accumulator += frame_delta;
-                        let steps = (self.simulation_accumulator / f64::from(DT)).floor() as u32;
-                        self.simulation_accumulator -= f64::from(steps) * f64::from(DT);
-                        steps
+                        (self.simulation_accumulator / f64::from(DT)).floor() as u32
                     };
 
                     match gpu.render(simulation_steps) {
@@ -183,6 +181,8 @@ impl ApplicationHandler for App {
                             if rendered {
                                 self.total_rendered_frames += 1;
                                 self.total_simulation_steps += u64::from(simulation_steps);
+                                self.simulation_accumulator -=
+                                    f64::from(simulation_steps) * f64::from(DT);
                             }
                             self.frames_since_update += u32::from(rendered);
                             let elapsed = self.last_fps_update.elapsed();
