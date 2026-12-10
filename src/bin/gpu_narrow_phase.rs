@@ -405,10 +405,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     binding: 5,
                     resource: overflow_buffer.as_entire_binding(),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: collision_flags_buffer.as_entire_binding(),
-                },
+            ],
+        });
+        let narrow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("circle-narrow-phase-bind-group"),
+            layout: &narrow_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: candidate_counts_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: candidates_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: collision_flags_buffer.as_entire_binding() },
             ],
         });
 
@@ -467,7 +473,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     timestamp_writes: None,
                 });
                 pass.set_pipeline(&narrow_pipeline);
-                pass.set_bind_group(0, &candidate_bind_group, &[]);
+                pass.set_bind_group(0, &narrow_bind_group, &[]);
                 pass.dispatch_workgroups(population.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1);
             }
             encoder.copy_buffer_to_buffer(
