@@ -21,7 +21,7 @@ echo 3 cenarios, 4 populacoes, 5 repeticoes.
 echo O estudo pode levar alguns minutos.
 echo.
 
-cargo run --release --bin spatial-hash-alloc-study -- "spatial-hash-allocations.json"
+cargo run --release --bin spatial_hash_alloc_study -- "spatial-hash-allocations.json"
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" goto error
 
