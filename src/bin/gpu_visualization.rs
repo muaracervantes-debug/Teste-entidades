@@ -581,14 +581,16 @@ impl GpuState {
     }
 }
 
-
 fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
     let Some(started_at) = app.run_started_at else {
         return Ok(());
     };
     let elapsed = started_at.elapsed();
     let paused = app.total_paused
-        + app.pause_started_at.map(|time| time.elapsed()).unwrap_or(Duration::ZERO);
+        + app
+            .pause_started_at
+            .map(|time| time.elapsed())
+            .unwrap_or(Duration::ZERO);
     let active_seconds = elapsed.saturating_sub(paused).as_secs_f64();
     let elapsed_seconds = elapsed.as_secs_f64();
     let average_fps = if elapsed_seconds > 0.0 {
@@ -601,13 +603,13 @@ fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
     } else {
         0.0
     };
-    let (adapter_name, backend) = app.gpu.as_ref()
+    let (adapter_name, backend) = app
+        .gpu
+        .as_ref()
         .map(|gpu| (gpu.adapter_name.as_str(), format!("{:?}", gpu.backend)))
         .unwrap_or(("unknown", "unknown".to_string()));
 
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)?
-        .as_secs();
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 
     let results = serde_json::json!({
         "schema_version": 1,
