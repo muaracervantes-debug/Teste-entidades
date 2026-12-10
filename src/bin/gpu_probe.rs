@@ -43,8 +43,14 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
     println!();
     println!("Adaptador selecionado: {}", info.name);
     println!("Tipo: {:?} | backend: {:?}", info.device_type, info.backend);
-    println!("Limite maximo de workgroups por dimensao: {}", adapter.limits().max_compute_workgroups_per_dimension);
-    println!("Limite maximo de invocacoes por workgroup: {}", adapter.limits().max_compute_invocations_per_workgroup);
+    println!(
+        "Limite maximo de workgroups por dimensao: {}",
+        adapter.limits().max_compute_workgroups_per_dimension
+    );
+    println!(
+        "Limite maximo de invocacoes por workgroup: {}",
+        adapter.limits().max_compute_invocations_per_workgroup
+    );
 
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
@@ -92,27 +98,25 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
         ),
     });
 
-    let bind_group_layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu-probe-bind-group-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<u32>() as u64),
-                },
-                count: None,
-            }],
-        });
+    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("gpu-probe-bind-group-layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<u32>() as u64),
+            },
+            count: None,
+        }],
+    });
 
-    let pipeline_layout =
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("gpu-probe-pipeline-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("gpu-probe-pipeline-layout"),
+        bind_group_layouts: &[Some(&bind_group_layout)],
+        immediate_size: 0,
+    });
 
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("gpu-probe-compute-pipeline"),
@@ -144,13 +148,7 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
         pass.set_bind_group(0, &bind_group, &[]);
         pass.dispatch_workgroups(1, 1, 1);
     }
-    encoder.copy_buffer_to_buffer(
-        &storage,
-        0,
-        &readback,
-        0,
-        std::mem::size_of::<u32>() as u64,
-    );
+    encoder.copy_buffer_to_buffer(&storage, 0, &readback, 0, std::mem::size_of::<u32>() as u64);
 
     let submission = queue.submit(Some(encoder.finish()));
     let slice = readback.slice(..);
@@ -180,10 +178,9 @@ async fn run_probe() -> Result<(), Box<dyn Error>> {
     println!("Entrada enviada: {INPUT_VALUE}");
     println!("Resultado lido: {result}");
     if result != EXPECTED_VALUE {
-        return Err(format!(
-            "resultado inesperado: esperado {EXPECTED_VALUE}, recebido {result}"
-        )
-        .into());
+        return Err(
+            format!("resultado inesperado: esperado {EXPECTED_VALUE}, recebido {result}").into(),
+        );
     }
 
     println!("GPU-0 VALIDADO: compute shader executado e resultado recuperado.");
