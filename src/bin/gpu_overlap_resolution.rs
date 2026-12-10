@@ -74,6 +74,8 @@ struct PopulationResult {
     cpu_unresolved_pairs: usize,
     gpu_unresolved_pairs: usize,
     max_position_error: f32,
+    max_error_pair_cpu_vs_agent_cpu: f32,
+    max_error_agent_cpu_vs_gpu: f32,
     validation_passed: bool,
     cpu_reference_ns: Vec<u128>,
     gpu_end_to_end_ns: Vec<u128>,
@@ -311,9 +313,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut gpu_times = Vec::with_capacity(REPETITIONS);
         let mut final_gpu_positions = Vec::new();
         for run_index in 0..(WARMUPS + REPETITIONS) {
+            let pair_cpu_positions = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
             let cpu_start = Instant::now();
-            let cpu_positions = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
+            let cpu_positions = solve_jacobi_cpu_per_agent(
+                &cpu_positions_buffer,
+                &neighbor_offsets,
+                &neighbor_indices,
+            );
             let cpu_elapsed = cpu_start.elapsed().as_nanos();
+            let pair_vs_agent_error =
+                max_position_error(&pair_cpu_positions, &cpu_positions);
 
             let gpu_start = Instant::now();
             queue.write_buffer(
@@ -379,10 +388,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let validation_passed =
                     max_error <= POSITION_TOLERANCE && cpu_unresolved == gpu_unresolved;
                 println!(
-                    "  contatos iniciais: {} | nao resolvidos CPU/GPU: {}/{} | erro maximo: {:.8} | validacao: {}",
+                    "  contatos: {} | pares nao resolvidos CPU-par/CPU-agente/GPU: {}/{}/{} | erro par-agente: {:.8} | erro agente-GPU: {:.8} | validacao: {}",
                     contacts.len(),
+                    count_overlaps(&pair_cpu_positions, &cpu_contacts),
                     cpu_unresolved,
                     gpu_unresolved,
+                    pair_vs_agent_error,
                     max_error,
                     if validation_passed { "OK" } else { "FALHOU" }
                 );
@@ -392,7 +403,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
 
-        let cpu_final = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
+        let pair_cpu_final = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
+        let cpu_final = solve_jacobi_cpu_per_agent(
+            &cpu_positions_buffer,
+            &neighbor_offsets,
+            &neighbor_indices,
+        );
+        let pair_vs_agent_error = max_position_error(&pair_cpu_final, &cpu_final);
         let cpu_unresolved = count_overlaps(&cpu_final, &cpu_contacts);
         let gpu_unresolved = count_overlaps(&final_gpu_positions, &cpu_contacts);
         let max_error = max_position_error(&cpu_final, &final_gpu_positions);
@@ -404,6 +421,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
             cpu_unresolved_pairs: cpu_unresolved,
             gpu_unresolved_pairs: gpu_unresolved,
             max_position_error: max_error,
+            max_error_pair_cpu_vs_agent_cpu: pair_vs_agent_error,
+            max_error_agent_cpu_vs_gpu: max_error,
             validation_passed: max_error <= POSITION_TOLERANCE && cpu_unresolved == gpu_unresolved,
             cpu_reference_ns: cpu_times.clone(),
             gpu_end_to_end_ns: gpu_times.clone(),
@@ -415,7 +434,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let report = Report {
         schema_version: 1,
         experiment: "GPU-3C: Jacobi-style Positional Correction",
-        methodology: "A lista de contatos iniciais e gerada pela referencia CPU Spatial Hash + Circle-Circle para isolar a etapa de overlap resolution. Em cada iteracao, cada contato calcula uma correcao a partir do mesmo snapshot; correcoes quantizadas em ponto fixo sao acumuladas atomicamente por entidade e aplicadas em um dispatch separado. CPU e GPU usam a mesma lista fixa de contatos e oito iteracoes.",
+        methodology: "A lista fixa de contatos e convertida em CSR. Sao comparadas duas referencias CPU: acumulacao por pares e acumulacao independente por entidade; a GPU tambem acumula por entidade. CPU e GPU usam as mesmas vizinhancas, quantizacao em ponto fixo e oito iteracoes Jacobi.",
         configuration: Configuration {
             jacobi_iterations: ITERATIONS,
             relaxation: RELAXATION,
@@ -424,7 +443,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             measured_repetitions: REPETITIONS,
             position_tolerance: POSITION_TOLERANCE,
             contact_set: "fixed initial contact set; broadphase/narrow phase are intentionally outside this isolated stage",
-            timing_note: "GPU end-to-end includes position upload, eight Jacobi iterations (clear, pair accumulation, apply) and readback. CPU measures the matching eight-iteration solver. GPU timestamps are not enabled.",
+            timing_note: "CPU reference timing measures the per-agent CSR solver. Diagnostic max_error_pair_cpu_vs_agent_cpu compares the pair-wise CPU reference with per-agent CPU; max_error_agent_cpu_vs_gpu compares per-agent CPU with GPU. GPU end-to-end includes position upload, eight Jacobi iterations and readback; GPU timestamps are not enabled.",
         },
         hardware: Hardware {
             adapter: info.name,
@@ -537,6 +556,57 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
             corrections[b as usize][0] -= qx;
             corrections[b as usize][1] -= qy;
         }
+        for (position, correction) in positions.iter_mut().zip(&corrections) {
+            position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
+            position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
+        }
+    }
+    positions
+}
+
+fn solve_jacobi_cpu_per_agent(
+    initial: &[[f32; 2]],
+    neighbor_offsets: &[u32],
+    neighbors: &[u32],
+) -> Vec<[f32; 2]> {
+    let mut positions = initial.to_vec();
+    let mut corrections = vec![[0i64; 2]; positions.len()];
+    let diameter = RADIUS * 2.0;
+
+    for _ in 0..ITERATIONS {
+        for index in 0..positions.len() {
+            let mut total = [0i64; 2];
+            for &other in &neighbors
+                [neighbor_offsets[index] as usize..neighbor_offsets[index + 1] as usize]
+            {
+                let delta = [
+                    positions[index][0] - positions[other as usize][0],
+                    positions[index][1] - positions[other as usize][1],
+                ];
+                let distance_squared = delta[0] * delta[0] + delta[1] * delta[1];
+                if distance_squared >= diameter * diameter {
+                    continue;
+                }
+                let distance = distance_squared.sqrt();
+                let axis_is_x = (index as u32 + other) % 2 == 0;
+                let normal = if distance_squared > 1.0e-12 {
+                    [delta[0] / distance, delta[1] / distance]
+                } else if axis_is_x {
+                    [if (index as u32) < other { 1.0 } else { -1.0 }, 0.0]
+                } else {
+                    [0.0, if (index as u32) < other { 1.0 } else { -1.0 }]
+                };
+                let penetration = diameter - distance;
+                let correction = [
+                    normal[0] * penetration * 0.5 * RELAXATION,
+                    normal[1] * penetration * 0.5 * RELAXATION,
+                ];
+                total[0] += (correction[0] * FIXED_POINT_SCALE).round() as i64;
+                total[1] += (correction[1] * FIXED_POINT_SCALE).round() as i64;
+            }
+            corrections[index] = total;
+        }
+
         for (position, correction) in positions.iter_mut().zip(&corrections) {
             position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
             position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
