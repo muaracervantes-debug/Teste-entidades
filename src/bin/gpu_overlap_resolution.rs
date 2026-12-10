@@ -338,11 +338,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     });
                     pass.set_pipeline(&accumulate_pipeline);
                     pass.set_bind_group(1, &accumulate_bind_group, &[]);
-                    pass.dispatch_workgroups(
-                        (population as u32).div_ceil(WORKGROUP_SIZE),
-                        1,
-                        1,
-                    );
+                    pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
                 }
                 {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
