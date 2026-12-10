@@ -70,7 +70,7 @@ Para comparar o custo das estruturas internas sem alterar o detector de producao
 cargo run --release --bin spatial_hash_storage_study -- spatial-hash-storage-study.json
 ```
 
-O estudo compara cinco estrategias, com `cell_size = 50`: HashMap com capacidade atual (2x entidades), HashMap com capacidade de entidades/4, HashMap com capacidade de entidades/16, contagem previa da ocupacao para reservar cada vetor de celula exatamente e armazenamento contiguo de entradas (celula x, celula y, indice da entidade) ordenadas. Sao usados os tres cenarios estaticos, quatro populacoes (1k, 10k, 50k e 100k), um aquecimento e cinco repeticoes por estrategia (60 casos). Cada estrategia e validada contra os pares retornados pelo SpatialHashDetector atual. O JSON registra tempo, contadores de alocacao da ultima repeticao, ocupacao e igualdade com a referencia. O estudo e diagnostico; nenhuma estrategia substitui o detector de producao automaticamente.
+O estudo compara sete estrategias, com `cell_size = 50`: HashMap com capacidade atual (2x entidades), HashMap com capacidade de entidades/4, /8, /16 e /32, contagem previa da ocupacao para reservar cada vetor de celula exatamente e armazenamento contiguo de entradas (celula x, celula y, indice da entidade) ordenadas. Sao usados os tres cenarios estaticos, quatro populacoes (1k, 10k, 50k e 100k), um aquecimento e nove repeticoes por estrategia (84 casos). Cada estrategia e validada contra os pares retornados pelo SpatialHashDetector atual. O JSON registra tempo, contadores de alocacao da ultima repeticao, ocupacao e igualdade com a referencia. O estudo e diagnostico; nenhuma estrategia substitui o detector de producao automaticamente.
 
 ## Deteccao de colisoes (M3)
 
