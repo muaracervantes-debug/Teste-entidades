@@ -125,8 +125,10 @@ fn snapshot() -> AllocationSnapshot {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 struct Timing {
-    samples_ms: [f64; 9],
+    samples_ms: [f64; 15],
     mean_ms: f64,
+    median_ms: f64,
+    p90_ms: f64,
     min_ms: f64,
     max_ms: f64,
 }
@@ -174,15 +176,7 @@ enum Strategy {
 }
 
 impl Strategy {
-    const ALL: [Self; 7] = [
-        Self::Hash2N,
-        Self::HashNQuarter,
-        Self::HashNEighth,
-        Self::HashNSixteenth,
-        Self::HashNThirtySecond,
-        Self::PrecountBuckets,
-        Self::ContiguousEntries,
-    ];
+    const ALL: [Self; 3] = [Self::HashNQuarter, Self::HashNSixteenth, Self::HashNThirtySecond];
 
     fn name(self) -> &'static str {
         match self {
@@ -383,11 +377,15 @@ fn detect(
     (pairs, counts)
 }
 
-fn timing(samples: [f64; 9]) -> Timing {
+fn timing(samples: [f64; 15]) -> Timing {
+    let mut sorted = samples;
+    sorted.sort_by(f64::total_cmp);
     Timing {
         mean_ms: samples.iter().sum::<f64>() / samples.len() as f64,
-        min_ms: samples.iter().copied().fold(f64::INFINITY, f64::min),
-        max_ms: samples.iter().copied().fold(0.0, f64::max),
+        median_ms: sorted[7],
+        p90_ms: sorted[13],
+        min_ms: sorted[0],
+        max_ms: sorted[14],
         samples_ms: samples,
     }
 }
@@ -397,7 +395,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("spatial-hash-storage-study.json"));
-    let populations = [1_000usize, 10_000, 50_000, 100_000];
+    let populations = [1_000usize, 10_000, 50_000, 100_000, 200_000];
     let scenarios = [
         ScenarioKind::InitialOverlap,
         ScenarioKind::HighDensity,
@@ -407,8 +405,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut results =
         Vec::with_capacity(scenarios.len() * populations.len() * Strategy::ALL.len());
 
-    for scenario in scenarios {
-        for &agent_count in &populations {
+    for (scenario_index, scenario) in scenarios.into_iter().enumerate() {
+        for (population_index, &agent_count) in populations.iter().enumerate() {
             let extent = (agent_count as f32).sqrt() * 20.0 + 100.0;
             let world = scenario.generate(ScenarioConfig {
                 agent_count,
@@ -419,9 +417,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?;
             let reference = collision_lab::SpatialHashDetector::new(cell_size)?.detect(&world)?;
 
-            for strategy in Strategy::ALL {
+            let mut strategies = Strategy::ALL;
+            strategies.rotate_left((scenario_index + population_index) % Strategy::ALL.len());
+            for strategy in strategies {
                 let _ = detect(&world, cell_size, strategy);
-                let mut samples = [0.0f64; 9];
+                let mut samples = [0.0f64; 15];
                 let mut last_snapshot = AllocationSnapshot {
                     allocations: 0,
                     reallocations: 0,
@@ -451,10 +451,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cell_size,
                     strategy: strategy.name().to_owned(),
                     warmup_runs: 1,
-                    repetitions: 9,
+                    repetitions: 15,
                     timing: timing(samples),
                     allocations: last_snapshot,
-                    spatial_hash: last_counts.expect("nine samples were run"),
+                    spatial_hash: last_counts.expect("fifteen samples were run"),
                     matches_reference,
                 });
                 println!(
@@ -467,16 +467,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let case_count = results.len();
     let report = serde_json::json!({
-        "format_version": 1,
-        "methodology": "SpatialHash storage strategy comparison; deterministic worlds; fixed cell_size 50; one warmup and nine timed repetitions; no solver; world generation and reference detection excluded from measurements. Allocation counters are sampled on the final repetition.",
+        "format_version": 2,
+        "methodology": "Final SpatialHash storage comparison; deterministic worlds; fixed cell_size 50; populations 1k, 10k, 50k, 100k and 200k; one warmup and fifteen timed repetitions; only HashMap capacities entities/4, entities/16 and entities/32; strategy order rotated deterministically between cases; no solver; world generation and reference detection excluded from measurements. Allocation counters are sampled on the final repetition.",
         "strategies": [
-            "Current HashMap capacity 2x entities with per-cell Vec growth",
             "HashMap capacity entities/4 with per-cell Vec growth",
-            "HashMap capacity entities/8 with per-cell Vec growth",
             "HashMap capacity entities/16 with per-cell Vec growth",
-            "HashMap capacity entities/32 with per-cell Vec growth",
-            "Two-pass per-cell occupancy counting and exact Vec capacity reservation",
-            "One contiguous sorted (cell_x, cell_y, agent_index) entry vector"
+            "HashMap capacity entities/32 with per-cell Vec growth"
         ],
         "case_count": case_count,
         "results": results
