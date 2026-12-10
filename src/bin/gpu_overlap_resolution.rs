@@ -490,6 +490,23 @@ fn cpu_initial_contacts(agents: &[Agent]) -> Vec<(u32, u32)> {
     contacts
 }
 
+fn build_adjacency(population: usize, contacts: &[(u32, u32)]) -> (Vec<u32>, Vec<u32>) {
+    let mut adjacency = vec![Vec::new(); population];
+    for &(a, b) in contacts {
+        adjacency[a as usize].push(b);
+        adjacency[b as usize].push(a);
+    }
+
+    let mut offsets = Vec::with_capacity(population + 1);
+    let mut neighbors = Vec::with_capacity(contacts.len() * 2);
+    offsets.push(0);
+    for adjacent in adjacency {
+        neighbors.extend(adjacent);
+        offsets.push(neighbors.len() as u32);
+    }
+    (offsets, neighbors)
+}
+
 fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 2]> {
     let mut positions = initial.to_vec();
     let mut corrections = vec![[0i64; 2]; positions.len()];
