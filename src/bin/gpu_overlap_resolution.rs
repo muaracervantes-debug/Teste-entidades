@@ -34,12 +34,6 @@ struct GpuPosition {
     value: [f32; 2],
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct GpuPair {
-    indices: [u32; 2],
-}
-
 #[derive(Serialize)]
 struct Report {
     schema_version: u32,
@@ -128,27 +122,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         label: Some("jacobi-positional-correction-shader"),
         source: wgpu::ShaderSource::Wgsl(
             r#"
-                struct Pair {
-                    indices: vec2<u32>,
-                };
-
-                @group(0) @binding(0)
-                var<storage, read_write> corrections: array<atomic<i32>>;
-
-                @compute @workgroup_size(256)
-                fn clear_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
-                    let index = id.x;
-                    if (index < arrayLength(&corrections)) {
-                        atomicStore(&corrections[index], 0);
-                    }
-                }
-
                 @group(1) @binding(0)
-                var<storage, read_write> positions: array<vec2<f32>>;
+                var<storage, read> positions: array<vec2<f32>>;
                 @group(1) @binding(1)
-                var<storage, read> pairs: array<Pair>;
+                var<storage, read> neighbor_offsets: array<u32>;
                 @group(1) @binding(2)
-                var<storage, read_write> pair_corrections: array<atomic<i32>>;
+                var<storage, read> neighbors: array<u32>;
+                @group(1) @binding(3)
+                var<storage, read_write> corrections: array<vec2<i32>>;
 
                 const DIAMETER: f32 = 0.009;
                 const DIAMETER_SQUARED: f32 = DIAMETER * DIAMETER;
@@ -165,67 +146,70 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 }
 
                 @compute @workgroup_size(256)
-                fn accumulate_pair_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
-                    let pair_index = id.x;
-                    if (pair_index >= arrayLength(&pairs)) { return; }
+                fn accumulate_agent_correction(
+                    @builtin(global_invocation_id) id: vec3<u32>
+                ) {
+                    let index = id.x;
+                    if (index >= arrayLength(&positions)) { return; }
 
-                    let pair = pairs[pair_index].indices;
-                    let a = pair.x;
-                    let b = pair.y;
-                    let delta = positions[a] - positions[b];
-                    let distance_squared = dot(delta, delta);
-                    if (distance_squared >= DIAMETER_SQUARED) { return; }
+                    var total = vec2<i32>(0, 0);
+                    let start = neighbor_offsets[index];
+                    let end = neighbor_offsets[index + 1u];
 
-                    var normal: vec2<f32>;
-                    if (distance_squared > 0.000000000001) {
-                        normal = delta / sqrt(distance_squared);
-                    } else if (((a + b) & 1u) == 0u) {
-                        normal = vec2<f32>(1.0, 0.0);
-                    } else {
-                        normal = vec2<f32>(0.0, 1.0);
+                    for (var cursor = start; cursor < end; cursor = cursor + 1u) {
+                        let other = neighbors[cursor];
+                        let delta = positions[index] - positions[other];
+                        let distance_squared = dot(delta, delta);
+                        if (distance_squared >= DIAMETER_SQUARED) {
+                            continue;
+                        }
+
+                        var normal: vec2<f32>;
+                        if (distance_squared > 0.000000000001) {
+                            normal = delta / sqrt(distance_squared);
+                        } else {
+                            let axis = ((index + other) & 1u) == 0u;
+                            let direction = select(-1.0, 1.0, index < other);
+                            if (axis) {
+                                normal = vec2<f32>(direction, 0.0);
+                            } else {
+                                normal = vec2<f32>(0.0, direction);
+                            }
+                        }
+
+                        let penetration = DIAMETER - sqrt(distance_squared);
+                        let correction = normal * (penetration * 0.5 * RELAXATION);
+                        total = total + vec2<i32>(
+                            quantize(correction.x),
+                            quantize(correction.y)
+                        );
                     }
 
-                    let penetration = DIAMETER - sqrt(distance_squared);
-                    let correction = normal * (penetration * 0.5 * RELAXATION);
-                    let qx = quantize(correction.x);
-                    let qy = quantize(correction.y);
-                    atomicAdd(&pair_corrections[a * 2u], qx);
-                    atomicAdd(&pair_corrections[a * 2u + 1u], qy);
-                    atomicAdd(&pair_corrections[b * 2u], -qx);
-                    atomicAdd(&pair_corrections[b * 2u + 1u], -qy);
+                    corrections[index] = total;
                 }
 
                 @group(2) @binding(0)
                 var<storage, read_write> apply_positions: array<vec2<f32>>;
                 @group(2) @binding(1)
-                var<storage, read> correction_values: array<atomic<i32>>;
+                var<storage, read> correction_values: array<vec2<i32>>;
 
                 @compute @workgroup_size(256)
                 fn apply_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
                     let index = id.x;
                     if (index >= arrayLength(&apply_positions)) { return; }
-                    let x = f32(atomicLoad(&correction_values[index * 2u])) / SCALE;
-                    let y = f32(atomicLoad(&correction_values[index * 2u + 1u])) / SCALE;
-                    apply_positions[index] = apply_positions[index] + vec2<f32>(x, y);
+                    let correction = vec2<f32>(correction_values[index]) / SCALE;
+                    apply_positions[index] = apply_positions[index] + correction;
                 }
             "#
             .into(),
         ),
     });
 
-    let clear_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("jacobi-clear-corrections"),
-        layout: None,
-        module: &shader,
-        entry_point: Some("clear_corrections"),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    });
     let accumulate_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("jacobi-accumulate-pair-corrections"),
+        label: Some("jacobi-accumulate-agent-corrections"),
         layout: None,
         module: &shader,
-        entry_point: Some("accumulate_pair_corrections"),
+        entry_point: Some("accumulate_agent_correction"),
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
@@ -245,10 +229,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let initial_positions: Vec<[f32; 2]> =
             initial_agents.iter().map(|agent| agent.position).collect();
         let contacts = cpu_initial_contacts(&initial_agents);
-        let gpu_pairs: Vec<GpuPair> = contacts
-            .iter()
-            .map(|&(a, b)| GpuPair { indices: [a, b] })
-            .collect();
+        let (neighbor_offsets, neighbor_indices) = build_adjacency(population, &contacts);
         let cpu_positions_buffer = initial_positions.clone();
         let cpu_contacts = contacts.clone();
 
@@ -265,9 +246,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
         });
-        let pair_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("jacobi-contact-pairs"),
-            contents: bytemuck::cast_slice(&gpu_pairs),
+        let neighbor_offsets_buffer =
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("jacobi-neighbor-offsets"),
+                contents: bytemuck::cast_slice(&neighbor_offsets),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+        let neighbors_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("jacobi-neighbor-indices"),
+            contents: bytemuck::cast_slice(&neighbor_indices),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let correction_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -283,14 +270,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
             mapped_at_creation: false,
         });
 
-        let clear_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("jacobi-clear-bind-group"),
-            layout: &clear_pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: correction_buffer.as_entire_binding(),
-            }],
-        });
         let accumulate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jacobi-accumulate-bind-group"),
             layout: &accumulate_pipeline.get_bind_group_layout(1),
@@ -301,10 +280,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: pair_buffer.as_entire_binding(),
+                    resource: neighbor_offsets_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
+                    resource: neighbors_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: correction_buffer.as_entire_binding(),
                 },
             ],
@@ -350,26 +333,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
             for _ in 0..ITERATIONS {
                 {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("jacobi-clear-pass"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(&clear_pipeline);
-                    pass.set_bind_group(0, &clear_bind_group, &[]);
-                    pass.dispatch_workgroups(
-                        (population as u32 * 2).div_ceil(WORKGROUP_SIZE),
-                        1,
-                        1,
-                    );
-                }
-                {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("jacobi-accumulate-pass"),
                         timestamp_writes: None,
                     });
                     pass.set_pipeline(&accumulate_pipeline);
                     pass.set_bind_group(1, &accumulate_bind_group, &[]);
                     pass.dispatch_workgroups(
-                        (contacts.len() as u32).div_ceil(WORKGROUP_SIZE).max(1),
+                        (population as u32).div_ceil(WORKGROUP_SIZE),
                         1,
                         1,
                     );
