@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use collision_lab::{CollisionDetector, CollisionPair, ScenarioConfig, ScenarioKind, World, WorldBounds};
+use collision_lab::{
+    CollisionDetector, CollisionPair, ScenarioConfig, ScenarioKind, World, WorldBounds,
+};
 use glam::Vec2;
 use serde::Serialize;
 
@@ -115,7 +117,9 @@ fn snapshot() -> AllocationSnapshot {
         deallocations: DEALLOCATIONS.load(Ordering::Relaxed),
         bytes_allocated: BYTES_ALLOCATED.load(Ordering::Relaxed),
         bytes_freed: BYTES_FREED.load(Ordering::Relaxed),
-        peak_live_bytes_delta: PEAK_LIVE_BYTES.load(Ordering::Relaxed).saturating_sub(baseline),
+        peak_live_bytes_delta: PEAK_LIVE_BYTES
+            .load(Ordering::Relaxed)
+            .saturating_sub(baseline),
     }
 }
 
@@ -252,7 +256,11 @@ fn append_group_pairs(
     }
 }
 
-fn detect(world: &World, cell_size: f32, strategy: Strategy) -> (Vec<CollisionPair>, SpatialCounts) {
+fn detect(
+    world: &World,
+    cell_size: f32,
+    strategy: Strategy,
+) -> (Vec<CollisionPair>, SpatialCounts) {
     let size = f64::from(cell_size);
     let (bounds, total_insertions) = calculate_bounds(world, size);
     let mut pairs = Vec::new();
@@ -275,7 +283,14 @@ fn detect(world: &World, cell_size: f32, strategy: Strategy) -> (Vec<CollisionPa
             occupied_cells = cells.len();
             for (&cell, indices) in &cells {
                 max_cell_occupancy = max_cell_occupancy.max(indices.len());
-                append_group_pairs(world, &bounds, cell, indices, &mut pairs, &mut candidate_pairs);
+                append_group_pairs(
+                    world,
+                    &bounds,
+                    cell,
+                    indices,
+                    &mut pairs,
+                    &mut candidate_pairs,
+                );
             }
         }
         Strategy::PrecountBuckets => {
@@ -304,7 +319,11 @@ fn detect(world: &World, cell_size: f32, strategy: Strategy) -> (Vec<CollisionPa
                 for_each_cell(b, |(x, y)| entries.push((x, y, index)));
             }
             entries.sort_unstable();
-            occupied_cells = entries.windows(2).filter(|w| (w[0].0, w[0].1) != (w[1].0, w[1].1)).count() + usize::from(!entries.is_empty());
+            occupied_cells = entries
+                .windows(2)
+                .filter(|w| (w[0].0, w[0].1) != (w[1].0, w[1].1))
+                .count()
+                + usize::from(!entries.is_empty());
             let mut start = 0usize;
             while start < entries.len() {
                 let cell = (entries[start].0, entries[start].1);
@@ -385,8 +404,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = detect(&world, cell_size, strategy);
                 let mut samples = [0.0f64; 5];
                 let mut last_snapshot = AllocationSnapshot {
-                    allocations: 0, reallocations: 0, deallocations: 0,
-                    bytes_allocated: 0, bytes_freed: 0, peak_live_bytes_delta: 0,
+                    allocations: 0,
+                    reallocations: 0,
+                    deallocations: 0,
+                    bytes_allocated: 0,
+                    bytes_freed: 0,
+                    peak_live_bytes_delta: 0,
                 };
                 let mut last_counts = None;
                 let mut matches_reference = true;
