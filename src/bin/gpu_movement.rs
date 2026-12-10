@@ -449,7 +449,7 @@ fn uniform_bytes(dt: f32) -> [u8; 16] {
 
 fn wait_for_submission(
     device: &wgpu::Device,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
 ) -> Result<(), Box<dyn Error>> {
     device
         .poll(wgpu::PollType::Wait {
@@ -460,11 +460,11 @@ fn wait_for_submission(
     Ok(())
 }
 
-fn map_readback<'a>(
+fn map_readback(
     device: &wgpu::Device,
-    buffer: &'a wgpu::Buffer,
-    submission: wgpu::SubmissionIndex,
-) -> Result<wgpu::BufferView<'a>, Box<dyn Error>> {
+    buffer: &wgpu::Buffer,
+    submission: Option<wgpu::SubmissionIndex>,
+) -> Result<wgpu::BufferView, Box<dyn Error>> {
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
