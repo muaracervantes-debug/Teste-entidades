@@ -261,7 +261,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     .map(|value| GpuPosition { value })
                     .collect::<Vec<_>>(),
             ),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
         });
         let pair_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("jacobi-contact-pairs"),
@@ -353,7 +355,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     });
                     pass.set_pipeline(&clear_pipeline);
                     pass.set_bind_group(0, &clear_bind_group, &[]);
-                    pass.dispatch_workgroups((population as u32 * 2).div_ceil(WORKGROUP_SIZE), 1, 1);
+                    pass.dispatch_workgroups(
+                        (population as u32 * 2).div_ceil(WORKGROUP_SIZE),
+                        1,
+                        1,
+                    );
                 }
                 {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -362,7 +368,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     });
                     pass.set_pipeline(&accumulate_pipeline);
                     pass.set_bind_group(1, &accumulate_bind_group, &[]);
-                    pass.dispatch_workgroups((contacts.len() as u32).div_ceil(WORKGROUP_SIZE).max(1), 1, 1);
+                    pass.dispatch_workgroups(
+                        (contacts.len() as u32).div_ceil(WORKGROUP_SIZE).max(1),
+                        1,
+                        1,
+                    );
                 }
                 {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -494,7 +504,9 @@ fn cpu_initial_contacts(agents: &[Agent]) -> Vec<(u32, u32)> {
             for dx in -1..=1 {
                 if let Some(others) = cells.get(&(cx + dx, cy + dy)) {
                     for &other in others {
-                        if other <= index as u32 { continue; }
+                        if other <= index as u32 {
+                            continue;
+                        }
                         let b = agents[other as usize].position;
                         let delta = [agent.position[0] - b[0], agent.position[1] - b[1]];
                         if delta[0] * delta[0] + delta[1] * delta[1] < diameter_squared {
@@ -519,7 +531,9 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
             let pb = positions[b as usize];
             let delta = [pa[0] - pb[0], pa[1] - pb[1]];
             let distance_squared = delta[0] * delta[0] + delta[1] * delta[1];
-            if distance_squared >= diameter * diameter { continue; }
+            if distance_squared >= diameter * diameter {
+                continue;
+            }
             let distance = distance_squared.sqrt();
             let normal = if distance_squared > 1.0e-12 {
                 [delta[0] / distance, delta[1] / distance]
@@ -550,16 +564,21 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
 
 fn count_overlaps(positions: &[[f32; 2]], contacts: &[(u32, u32)]) -> usize {
     let diameter_squared = (RADIUS * 2.0).powi(2);
-    contacts.iter().filter(|&&(a, b)| {
-        let dx = positions[a as usize][0] - positions[b as usize][0];
-        let dy = positions[a as usize][1] - positions[b as usize][1];
-        dx * dx + dy * dy < diameter_squared
-    }).count()
+    contacts
+        .iter()
+        .filter(|&&(a, b)| {
+            let dx = positions[a as usize][0] - positions[b as usize][0];
+            let dy = positions[a as usize][1] - positions[b as usize][1];
+            dx * dx + dy * dy < diameter_squared
+        })
+        .count()
 }
 
 fn max_position_error(a: &[[f32; 2]], b: &[[f32; 2]]) -> f32 {
     a.iter().zip(b).fold(0.0f32, |maximum, (left, right)| {
-        maximum.max((left[0] - right[0]).abs()).max((left[1] - right[1]).abs())
+        maximum
+            .max((left[0] - right[0]).abs())
+            .max((left[1] - right[1]).abs())
     })
 }
 
@@ -576,7 +595,9 @@ fn map_readback<'a>(
 ) -> Result<wgpu::BufferView, Box<dyn Error>> {
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
     device.poll(wgpu::PollType::Wait {
         submission_index: submission,
         timeout: Some(Duration::from_secs(120)),
