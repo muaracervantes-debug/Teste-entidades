@@ -1,5 +1,4 @@
 use serde::Serialize;
-use wgpu::util::DeviceExt;
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -8,6 +7,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+use wgpu::util::DeviceExt;
 
 const POPULATIONS: [usize; 4] = [1_000, 10_000, 50_000, 100_000];
 const WARMUPS: usize = 1;
@@ -293,22 +293,52 @@ async fn run() -> Result<(), Box<dyn Error>> {
             label: Some("spatial-hash-insert-bind-group"),
             layout: &insert_pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: bucket_counts_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: bucket_entries_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: overflow_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: agent_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bucket_counts_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: bucket_entries_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: overflow_buffer.as_entire_binding(),
+                },
             ],
         });
         let candidate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("spatial-hash-candidate-bind-group"),
             layout: &candidate_pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: bucket_counts_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: bucket_entries_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: candidate_counts_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: candidates_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: overflow_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: agent_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bucket_counts_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: bucket_entries_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: candidate_counts_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: candidates_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: overflow_buffer.as_entire_binding(),
+                },
             ],
         });
 
