@@ -19,6 +19,11 @@ name = "gpu-probe"
 path = "src/bin/gpu_probe.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "gpu-movement"
+path = "src/bin/gpu_movement.rs"
+required-features = ["desktop"]
+
 [features]
 default = []
 desktop = ["dep:winit", "dep:wgpu", "dep:pollster"]
