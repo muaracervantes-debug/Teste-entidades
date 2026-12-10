@@ -84,7 +84,7 @@ Implementado em `src/bin/gpu_broadphase.rs`, sem alterar a simulacao ou a visual
 - O primeiro dispatch calcula a celula de cada entidade e insere seu indice em uma tabela hash GPU.
 - O segundo dispatch consulta as nove celulas vizinhas e produz pares candidatos unicos, sempre com `i < j`.
 - Colisao de chaves hash e tratada comparando as coordenadas reais das celulas armazenadas.
-- Tabela com 262.144 buckets e capacidade de 8 entidades por bucket; cada entidade pode emitir ate 72 candidatos.
+- Tabela com 131.072 buckets e capacidade de 32 entidades por bucket; cada entidade pode emitir ate 72 candidatos. A capacidade de bucket foi aumentada apos a validacao revelar overflow causado por colisoes de hash; o limite de candidatos e independente e qualquer overflow continua invalidando o caso.
 - Qualquer overflow de bucket ou de candidatos invalida o caso, sem aceitar resultados truncados.
 - Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repeticoes GPU.
 - Compara exatamente o conjunto de pares da GPU com uma referencia CPU Spatial Hash.
