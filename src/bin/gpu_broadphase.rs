@@ -185,8 +185,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     var found = 0u;
                     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
                         for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-                            let target = base_cell + vec2<i32>(dx, dy);
-                            let bucket = hash_cell(target);
+                            let neighbor_cell = base_cell + vec2<i32>(dx, dy);
+                            let bucket = hash_cell(neighbor_cell);
                             let entries = min(atomicLoad(&bucket_counts[bucket]), BUCKET_CAPACITY);
                             for (var slot = 0u; slot < entries; slot = slot + 1u) {
                                 let entry = bucket_entries[bucket * BUCKET_CAPACITY + slot];
@@ -194,7 +194,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                                     bitcast<i32>(entry.y), bitcast<i32>(entry.z)
                                 );
                                 let other = entry.x;
-                                if (all(entry_cell == target) && other > index) {
+                                if (all(entry_cell == neighbor_cell) && other > index) {
                                     if (found < MAX_CANDIDATES) {
                                         candidates[index * MAX_CANDIDATES + found] = other;
                                     } else {
