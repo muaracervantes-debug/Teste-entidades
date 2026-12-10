@@ -56,11 +56,14 @@ Prototipo implementado em `src/bin/gpu_visualization.rs`.
 
 - Abre uma janela com `winit` e apresenta frames com `wgpu`.
 - Faz o upload do estado inicial uma unica vez para um storage buffer residente na GPU.
-- Atualiza posicoes em compute shader a cada frame, com timestep fixo de 1/60 s e wrap nas bordas.
+- Atualiza posicoes em compute shader com Fixed Timestep de 1/60 s, independente do FPS de renderizacao, e wrap nas bordas.
+- Usa acumulador de tempo real: frames rapidos podem apenas renderizar, sem avancar a simulacao; quando necessario, executa varios passos fixos antes de renderizar.
+- Limita o delta de um frame a 250 ms para evitar uma sequencia excessiva de passos apos travamentos ou pausas do sistema.
+- Pausar interrompe o acumulo do tempo de simulacao; retomar nao tenta compensar o tempo em que ficou pausada.
 - Renderiza as entidades por instancing: seis vertices por instancia, sem criar geometria individual na CPU.
 - O mesmo buffer de entidades e compartilhado entre compute e vertex shader. Nao ha readback de posicoes por frame.
 - Populacao padrao: 100.000; argumento opcional permite testar outra populacao entre 1 e 1.000.000.
-- Barra de titulo informa FPS aproximado. Espaco pausa/retoma e Esc fecha.
+- Barra de titulo informa FPS aproximado. Espaco pausa/retoma e Esc fecha. FPS mede renderizacao; a simulacao avanca a 60 passos por segundo quando o sistema consegue acompanhar.
 - O caminho headless e os benchmarks de colisao nao sao alterados.
 
 Executar pelo terminal:
