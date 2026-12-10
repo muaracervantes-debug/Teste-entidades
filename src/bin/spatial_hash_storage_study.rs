@@ -22,7 +22,12 @@ static BASELINE_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
 fn update_peak(value: usize) {
     let mut peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
     while value > peak {
-        match PEAK_LIVE_BYTES.compare_exchange_weak(peak, value, Ordering::Relaxed, Ordering::Relaxed) {
+        match PEAK_LIVE_BYTES.compare_exchange_weak(
+            peak,
+            value,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
             Ok(_) => break,
             Err(observed) => peak = observed,
         }
@@ -350,12 +355,19 @@ fn timing(samples: [f64; 5]) -> Timing {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let output = std::env::args().nth(1).map(PathBuf::from)
+    let output = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("spatial-hash-storage-study.json"));
     let populations = [1_000usize, 10_000, 50_000, 100_000];
-    let scenarios = [ScenarioKind::InitialOverlap, ScenarioKind::HighDensity, ScenarioKind::UniformDistribution];
+    let scenarios = [
+        ScenarioKind::InitialOverlap,
+        ScenarioKind::HighDensity,
+        ScenarioKind::UniformDistribution,
+    ];
     let cell_size = 50.0f32;
-    let mut results = Vec::with_capacity(scenarios.len() * populations.len() * Strategy::ALL.len());
+    let mut results =
+        Vec::with_capacity(scenarios.len() * populations.len() * Strategy::ALL.len());
 
     for scenario in scenarios {
         for &agent_count in &populations {
@@ -403,7 +415,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     spatial_hash: last_counts.expect("five samples were run"),
                     matches_reference,
                 });
-                println!("Concluido: {scenario:?}, {agent_count}, {}", strategy.name());
+                println!(
+                    "Concluido: {scenario:?}, {agent_count}, {}",
+                    strategy.name()
+                );
             }
         }
     }
