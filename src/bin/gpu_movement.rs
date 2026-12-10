@@ -224,6 +224,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             integrate_cpu(&mut cpu_agents);
             let cpu_elapsed = cpu_start.elapsed();
 
+            let end_to_end_start = Instant::now();
             let mut gpu_agents = initial.clone();
             let bytes = encode_agents(&gpu_agents);
             let buffer_size = bytes.len() as u64;
@@ -256,7 +257,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 ],
             });
 
-            let end_to_end_start = Instant::now();
             let upload_start = Instant::now();
             queue.write_buffer(&storage, 0, &bytes);
             let upload_submission = queue.submit([]);
