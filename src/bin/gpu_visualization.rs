@@ -1,0 +1,597 @@
+use std::{
+    error::Error,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalSize,
+    event::{ElementState, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+const DEFAULT_POPULATION: usize = 100_000;
+const WORKGROUP_SIZE: u32 = 256;
+const DT: f32 = 1.0 / 60.0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Agent {
+    position: [f32; 2],
+    velocity: [f32; 2],
+}
+
+struct App {
+    population: usize,
+    window: Option<Arc<Window>>,
+    gpu: Option<GpuState>,
+    paused: bool,
+    last_fps_update: Instant,
+    frames_since_update: u32,
+}
+
+struct GpuState {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    agent_buffer: wgpu::Buffer,
+    params_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    compute_pipeline: wgpu::ComputePipeline,
+    render_pipeline: wgpu::RenderPipeline,
+    population: u32,
+}
+
+impl App {
+    fn new(population: usize) -> Self {
+        Self {
+            population,
+            window: None,
+            gpu: None,
+            paused: false,
+            last_fps_update: Instant::now(),
+            frames_since_update: 0,
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+
+        let attributes = Window::default_attributes()
+            .with_title("Collision Lab | GPU-2 | 100k entities")
+            .with_inner_size(PhysicalSize::new(1280, 720));
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                eprintln!("Falha ao criar janela: {error}");
+                event_loop.exit();
+                return;
+            }
+        };
+
+        match pollster::block_on(GpuState::new(window.clone(), self.population)) {
+            Ok(gpu) => {
+                println!(
+                    "GPU-2 iniciado: {} entidades | adaptador: {} | backend: {:?}",
+                    self.population, gpu.adapter_name, gpu.backend
+                );
+                println!("Espaco: pausar/retomar | Esc: fechar");
+                self.gpu = Some(gpu);
+                self.window = Some(window);
+            }
+            Err(error) => {
+                eprintln!("Falha ao inicializar GPU-2: {error}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(window) = self.window.as_ref() else {
+            return;
+        };
+        if window.id() != window_id {
+            return;
+        }
+
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    gpu.resize(size);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && !event.repeat =>
+            {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Escape) => event_loop.exit(),
+                    PhysicalKey::Code(KeyCode::Space) => {
+                        self.paused = !self.paused;
+                        if let Some(window) = self.window.as_ref() {
+                            window.set_title(if self.paused {
+                                "Collision Lab | GPU-2 | PAUSED"
+                            } else {
+                                "Collision Lab | GPU-2 | Running"
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Some(gpu) = self.gpu.as_mut() {
+                    match gpu.render(!self.paused) {
+                        Ok(()) => {
+                            self.frames_since_update += 1;
+                            let elapsed = self.last_fps_update.elapsed();
+                            if elapsed >= Duration::from_secs(1) {
+                                let fps = self.frames_since_update as f64 / elapsed.as_secs_f64();
+                                window.set_title(&format!(
+                                    "Collision Lab | GPU-2 | {} entities | {:.1} FPS{}",
+                                    self.population,
+                                    fps,
+                                    if self.paused { " | PAUSED" } else { "" }
+                                ));
+                                self.frames_since_update = 0;
+                                self.last_fps_update = Instant::now();
+                            }
+                        }
+                        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                            gpu.reconfigure();
+                        }
+                        Err(wgpu::SurfaceError::Timeout) => {}
+                        Err(wgpu::SurfaceError::OutOfMemory) => {
+                            eprintln!("GPU sem memoria disponivel para continuar.");
+                            event_loop.exit();
+                        }
+                        Err(error) => {
+                            eprintln!("Erro ao renderizar frame: {error}");
+                            event_loop.exit();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+    }
+}
+
+impl GpuState {
+    async fn new(window: Arc<Window>, population: usize) -> Result<Self, Box<dyn Error>> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = instance.create_surface(window)?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|error| format!("nenhum adaptador compativel com a janela: {error}"))?;
+
+        let info = adapter.get_info();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("collision-lab-gpu-2-device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+                default_queue: wgpu::QueueDescriptor::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            })
+            .await
+            .map_err(|error| format!("falha ao criar device: {error}"))?;
+
+        let size = surface_size(&surface);
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("a superficie nao oferece configuracao compativel")?;
+        config.width = size.width.max(1);
+        config.height = size.height.max(1);
+        surface.configure(&device, &config);
+
+        let initial_agents = make_agents(population);
+        let initial_bytes = encode_agents(&initial_agents);
+        let agent_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-2-resident-agent-storage"),
+            size: initial_bytes.len() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&agent_buffer, 0, &initial_bytes);
+
+        // dt, world half-extent, visual radius, reserved.
+        let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-2-simulation-params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&params_buffer, 0, &params_bytes());
+
+        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu-2-movement-compute"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+                    struct Agent {
+                        position: vec2<f32>,
+                        velocity: vec2<f32>,
+                    };
+                    @group(0) @binding(0)
+                    var<storage, read_write> agents: array<Agent>;
+                    @group(0) @binding(1)
+                    var<uniform> params: vec4<f32>;
+
+                    @compute @workgroup_size(256)
+                    fn update_agents(@builtin(global_invocation_id) id: vec3<u32>) {
+                        let index = id.x;
+                        if (index >= arrayLength(&agents)) {
+                            return;
+                        }
+                        var agent = agents[index];
+                        agent.position = agent.position + agent.velocity * params.x;
+                        let bound = params.y;
+                        if (agent.position.x > bound) { agent.position.x = -bound; }
+                        if (agent.position.x < -bound) { agent.position.x = bound; }
+                        if (agent.position.y > bound) { agent.position.y = -bound; }
+                        if (agent.position.y < -bound) { agent.position.y = bound; }
+                        agents[index] = agent;
+                    }
+                "#
+                .into(),
+            ),
+        });
+
+        let bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("gpu-2-agent-bind-group-layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(16),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu-2-pipeline-layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let compute_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("gpu-2-compute-pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &compute_shader,
+                entry_point: Some("update_agents"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-2-agent-bind-group"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: agent_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: params_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu-2-instanced-render-shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                r#"
+                    struct Agent {
+                        position: vec2<f32>,
+                        velocity: vec2<f32>,
+                    };
+                    @group(0) @binding(0)
+                    var<storage, read> agents: array<Agent>;
+
+                    struct VertexOutput {
+                        @builtin(position) clip_position: vec4<f32>,
+                        @location(0) local_position: vec2<f32>,
+                        @location(1) color: vec3<f32>,
+                    };
+
+                    @vertex
+                    fn vs_main(
+                        @builtin(vertex_index) vertex_index: u32,
+                        @builtin(instance_index) instance_index: u32
+                    ) -> VertexOutput {
+                        let corners = array<vec2<f32>, 6>(
+                            vec2<f32>(-1.0, -1.0),
+                            vec2<f32>( 1.0, -1.0),
+                            vec2<f32>(-1.0,  1.0),
+                            vec2<f32>(-1.0,  1.0),
+                            vec2<f32>( 1.0, -1.0),
+                            vec2<f32>( 1.0,  1.0)
+                        );
+                        let agent = agents[instance_index];
+                        let corner = corners[vertex_index];
+                        let radius = 0.0045;
+                        var output: VertexOutput;
+                        output.clip_position = vec4<f32>(
+                            agent.position + corner * radius, 0.0, 1.0
+                        );
+                        output.local_position = corner;
+                        let hue = f32(instance_index % 3u);
+                        output.color = select(
+                            vec3<f32>(0.25, 0.75, 1.0),
+                            select(
+                                vec3<f32>(1.0, 0.55, 0.2),
+                                vec3<f32>(0.45, 1.0, 0.45),
+                                hue > 1.5
+                            ),
+                            hue > 0.5
+                        );
+                        return output;
+                    }
+
+                    @fragment
+                    fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+                        let distance_from_center = length(input.local_position);
+                        if (distance_from_center > 1.0) {
+                            discard;
+                        }
+                        let edge = 1.0 - smoothstep(0.82, 1.0, distance_from_center);
+                        return vec4<f32>(input.color * (0.65 + 0.35 * edge), 1.0);
+                    }
+                "#
+                .into(),
+            ),
+        });
+
+        let render_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu-2-render-pipeline-layout"),
+            bind_group_layouts: &[Some(&device.create_bind_group_layout(
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: Some("gpu-2-render-bind-group-layout"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    }],
+                },
+            ))],
+            immediate_size: 0,
+        });
+        // The render pipeline uses a read-only view of the same resident storage buffer.
+        let render_bind_group_layout = render_layout.bind_group_layouts[0]
+            .as_ref()
+            .ok_or("render bind group layout ausente")?;
+        let render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-2-render-bind-group"),
+            layout: render_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: agent_buffer.as_entire_binding(),
+            }],
+        });
+        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("gpu-2-instanced-render-pipeline"),
+            layout: Some(&render_layout),
+            vertex: wgpu::VertexState {
+                module: &render_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &render_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        });
+
+        // Keep the render bind group alive with the GPU state.
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            agent_buffer,
+            params_buffer,
+            bind_group,
+            compute_pipeline,
+            render_pipeline,
+            population: population as u32,
+        }
+        .with_render_bind_group(render_bind_group, render_layout))
+    }
+
+    fn with_render_bind_group(
+        mut self,
+        bind_group: wgpu::BindGroup,
+        layout: wgpu::PipelineLayout,
+    ) -> Self {
+        self.render_bind_group = Some(bind_group);
+        self.render_layout = Some(layout);
+        self
+    }
+
+    fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    fn reconfigure(&mut self) {
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    fn render(&mut self, simulate: bool) -> Result<(), wgpu::SurfaceError> {
+        let frame = self.surface.get_current_texture()?;
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gpu-2-frame-encoder"),
+            });
+
+        if simulate {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gpu-2-movement-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.compute_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("gpu-2-render-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.025,
+                            g: 0.035,
+                            b: 0.055,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bind_group(0, self.render_bind_group.as_ref().expect("render bind group"), &[]);
+            pass.draw(0..6, 0..self.population);
+        }
+
+        self.queue.submit([encoder.finish()]);
+        frame.present();
+        Ok(())
+    }
+}
+
+impl GpuState {
+    // Helper kept separate so surface sizing does not depend on platform-specific window APIs.
+}
+
+fn surface_size(_surface: &wgpu::Surface<'_>) -> PhysicalSize<u32> {
+    PhysicalSize::new(1280, 720)
+}
+
+fn make_agents(count: usize) -> Vec<Agent> {
+    (0..count)
+        .map(|index| {
+            let i = index as u32;
+            let x = ((i.wrapping_mul(37) % 10_007) as f32 / 10_007.0) * 1.9 - 0.95;
+            let y = ((i.wrapping_mul(91).wrapping_add(17) % 8_191) as f32 / 8_191.0)
+                * 1.9
+                - 0.95;
+            let vx = (((i.wrapping_mul(13) % 101) as f32) - 50.0) * 0.002;
+            let vy = (((i.wrapping_mul(29).wrapping_add(7) % 97) as f32) - 48.0) * 0.002;
+            Agent {
+                position: [x, y],
+                velocity: [vx, vy],
+            }
+        })
+        .collect()
+}
+
+fn encode_agents(agents: &[Agent]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(agents.len() * 16);
+    for agent in agents {
+        for value in agent.position.into_iter().chain(agent.velocity) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+fn params_bytes() -> [u8; 16] {
+    let mut bytes = [0_u8; 16];
+    bytes[0..4].copy_from_slice(&DT.to_le_bytes());
+    bytes[4..8].copy_from_slice(&1.0_f32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&0.0045_f32.to_le_bytes());
+    bytes
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let population = std::env::args()
+        .nth(1)
+        .map(|value| value.parse::<usize>())
+        .transpose()?
+        .unwrap_or(DEFAULT_POPULATION);
+    if population == 0 || population > 1_000_000 {
+        return Err("populacao deve estar entre 1 e 1.000.000".into());
+    }
+
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App::new(population);
+    event_loop.run_app(&mut app)?;
+    Ok(())
+}
