@@ -24,6 +24,11 @@ name = "gpu-movement"
 path = "src/bin/gpu_movement.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "gpu-visualization"
+path = "src/bin/gpu_visualization.rs"
+required-features = ["desktop"]
+
 [features]
 default = []
 desktop = ["dep:winit", "dep:wgpu", "dep:pollster"]
