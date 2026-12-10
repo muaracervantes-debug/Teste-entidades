@@ -1,7 +1,7 @@
 use std::{
     error::Error,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use winit::{
@@ -34,6 +34,11 @@ struct App {
     simulation_accumulator: f64,
     frames_since_update: u32,
     initialization_error: Option<String>,
+    run_started_at: Option<Instant>,
+    total_rendered_frames: u64,
+    total_simulation_steps: u64,
+    total_paused: Duration,
+    pause_started_at: Option<Instant>,
 }
 
 struct GpuState {
@@ -64,6 +69,11 @@ impl App {
             simulation_accumulator: 0.0,
             frames_since_update: 0,
             initialization_error: None,
+            run_started_at: None,
+            total_rendered_frames: 0,
+            total_simulation_steps: 0,
+            total_paused: Duration::ZERO,
+            pause_started_at: None,
         }
     }
 }
@@ -96,6 +106,7 @@ impl ApplicationHandler for App {
                 println!("Espaco: pausar/retomar | Esc: fechar");
                 self.gpu = Some(gpu);
                 self.last_frame_time = Instant::now();
+                self.run_started_at = Some(self.last_frame_time);
                 self.window = Some(window);
             }
             Err(error) => {
@@ -133,6 +144,11 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::Escape) => event_loop.exit(),
                     PhysicalKey::Code(KeyCode::Space) => {
                         self.paused = !self.paused;
+                        if self.paused {
+                            self.pause_started_at = Some(Instant::now());
+                        } else if let Some(paused_at) = self.pause_started_at.take() {
+                            self.total_paused += paused_at.elapsed();
+                        }
                         if let Some(window) = self.window.as_ref() {
                             window.set_title(if self.paused {
                                 "Collision Lab | GPU-2 | PAUSED"
@@ -163,8 +179,12 @@ impl ApplicationHandler for App {
                     };
 
                     match gpu.render(simulation_steps) {
-                        Ok(()) => {
-                            self.frames_since_update += 1;
+                        Ok(rendered) => {
+                            if rendered {
+                                self.total_rendered_frames += 1;
+                                self.total_simulation_steps += u64::from(simulation_steps);
+                            }
+                            self.frames_since_update += u32::from(rendered);
                             let elapsed = self.last_fps_update.elapsed();
                             if elapsed >= Duration::from_secs(1) {
                                 let fps = self.frames_since_update as f64 / elapsed.as_secs_f64();
@@ -489,16 +509,16 @@ impl GpuState {
         self.surface.configure(&self.device, &self.config);
     }
 
-    fn render(&mut self, simulation_steps: u32) -> Result<(), &'static str> {
+    fn render(&mut self, simulation_steps: u32) -> Result<bool, &'static str> {
         let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.reconfigure();
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 return Err("erro de validacao ao adquirir a superficie");
@@ -557,8 +577,75 @@ impl GpuState {
         if reconfigure_after_present {
             self.reconfigure();
         }
-        Ok(())
+        Ok(true)
     }
+}
+
+
+fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
+    let Some(started_at) = app.run_started_at else {
+        return Ok(());
+    };
+    let elapsed = started_at.elapsed();
+    let paused = app.total_paused
+        + app.pause_started_at.map(|time| time.elapsed()).unwrap_or(Duration::ZERO);
+    let active_seconds = elapsed.saturating_sub(paused).as_secs_f64();
+    let elapsed_seconds = elapsed.as_secs_f64();
+    let average_fps = if elapsed_seconds > 0.0 {
+        app.total_rendered_frames as f64 / elapsed_seconds
+    } else {
+        0.0
+    };
+    let average_ups = if active_seconds > 0.0 {
+        app.total_simulation_steps as f64 / active_seconds
+    } else {
+        0.0
+    };
+    let (adapter_name, backend) = app.gpu.as_ref()
+        .map(|gpu| (gpu.adapter_name.as_str(), format!("{:?}", gpu.backend)))
+        .unwrap_or(("unknown", "unknown".to_string()));
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+
+    let results = serde_json::json!({
+        "schema_version": 1,
+        "test": "gpu-2-fixed-timestep-visualization",
+        "timestamp_unix_seconds": timestamp,
+        "population": app.population,
+        "hardware": {
+            "adapter": adapter_name,
+            "backend": backend
+        },
+        "simulation": {
+            "fixed_timestep_seconds": DT,
+            "target_updates_per_second": 1.0 / f64::from(DT),
+            "total_steps": app.total_simulation_steps,
+            "average_updates_per_second_while_unpaused": average_ups,
+            "frame_delta_cap_seconds": 0.25
+        },
+        "rendering": {
+            "total_presented_frames": app.total_rendered_frames,
+            "average_fps_over_wall_time": average_fps
+        },
+        "duration": {
+            "total_seconds": elapsed_seconds,
+            "paused_seconds": paused.as_secs_f64(),
+            "active_seconds": active_seconds
+        },
+        "controls": {
+            "pause_key": "Space",
+            "exit_key": "Escape"
+        }
+    });
+
+    let path = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "gpu-visualization-results.json".to_string());
+    std::fs::write(&path, serde_json::to_string_pretty(&results)?)?;
+    println!("Resultados do teste salvos em: {path}");
+    Ok(())
 }
 
 fn make_agents(count: usize) -> Vec<Agent> {
@@ -609,8 +696,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new(population);
     event_loop.run_app(&mut app)?;
-    if let Some(error) = app.initialization_error {
-        return Err(error.into());
+    if let Some(error) = app.initialization_error.as_ref() {
+        return Err(error.clone().into());
     }
+    write_test_results(&app)?;
     Ok(())
 }
