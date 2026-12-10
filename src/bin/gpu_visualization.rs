@@ -43,6 +43,7 @@ struct GpuState {
     _agent_buffer: wgpu::Buffer,
     _params_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    render_bind_group: wgpu::BindGroup,
     compute_pipeline: wgpu::ComputePipeline,
     render_pipeline: wgpu::RenderPipeline,
     population: u32,
@@ -323,6 +324,35 @@ impl GpuState {
             ],
         });
 
+        let render_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("gpu-2-render-bind-group-layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+        let render_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("gpu-2-render-pipeline-layout"),
+                bind_group_layouts: &[Some(&render_bind_group_layout)],
+                immediate_size: 0,
+            });
+        let render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-2-render-bind-group"),
+            layout: &render_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: agent_buffer.as_entire_binding(),
+            }],
+        });
+
         let render_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpu-2-instanced-render-shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -390,7 +420,7 @@ impl GpuState {
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gpu-2-instanced-render-pipeline"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&render_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &render_shader,
                 entry_point: Some("vs_main"),
@@ -425,6 +455,7 @@ impl GpuState {
             _agent_buffer: agent_buffer,
             _params_buffer: params_buffer,
             bind_group,
+            render_bind_group,
             compute_pipeline,
             render_pipeline,
             population: population as u32,
@@ -487,7 +518,7 @@ impl GpuState {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.render_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(0, &self.render_bind_group, &[]);
             pass.draw(0..6, 0..self.population);
         }
 
