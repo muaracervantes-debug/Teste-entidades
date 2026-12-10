@@ -35,11 +35,13 @@ struct App {
 
 struct GpuState {
     surface: wgpu::Surface<'static>,
+    adapter_name: String,
+    backend: wgpu::Backend,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    agent_buffer: wgpu::Buffer,
-    params_buffer: wgpu::Buffer,
+    _agent_buffer: wgpu::Buffer,
+    _params_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     compute_pipeline: wgpu::ComputePipeline,
     render_pipeline: wgpu::RenderPipeline,
@@ -205,7 +207,7 @@ impl GpuState {
             .await
             .map_err(|error| format!("falha ao criar device: {error}"))?;
 
-        let size = surface_size(&surface);
+        let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("a superficie nao oferece configuracao compativel")?;
@@ -386,40 +388,9 @@ impl GpuState {
             ),
         });
 
-        let render_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("gpu-2-render-pipeline-layout"),
-            bind_group_layouts: &[Some(&device.create_bind_group_layout(
-                &wgpu::BindGroupLayoutDescriptor {
-                    label: Some("gpu-2-render-bind-group-layout"),
-                    entries: &[wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    }],
-                },
-            ))],
-            immediate_size: 0,
-        });
-        // The render pipeline uses a read-only view of the same resident storage buffer.
-        let render_bind_group_layout = render_layout.bind_group_layouts[0]
-            .as_ref()
-            .ok_or("render bind group layout ausente")?;
-        let render_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gpu-2-render-bind-group"),
-            layout: render_bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: agent_buffer.as_entire_binding(),
-            }],
-        });
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gpu-2-instanced-render-pipeline"),
-            layout: Some(&render_layout),
+            layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &render_shader,
                 entry_point: Some("vs_main"),
@@ -446,27 +417,18 @@ impl GpuState {
         // Keep the render bind group alive with the GPU state.
         Ok(Self {
             surface,
+            adapter_name: info.name,
+            backend: info.backend,
             device,
             queue,
             config,
-            agent_buffer,
-            params_buffer,
+            _agent_buffer: agent_buffer,
+            _params_buffer: params_buffer,
             bind_group,
             compute_pipeline,
             render_pipeline,
             population: population as u32,
-        }
-        .with_render_bind_group(render_bind_group, render_layout))
-    }
-
-    fn with_render_bind_group(
-        mut self,
-        bind_group: wgpu::BindGroup,
-        layout: wgpu::PipelineLayout,
-    ) -> Self {
-        self.render_bind_group = Some(bind_group);
-        self.render_layout = Some(layout);
-        self
+        })
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -525,7 +487,7 @@ impl GpuState {
                 occlusion_query_set: None,
             });
             pass.set_pipeline(&self.render_pipeline);
-            pass.set_bind_group(0, self.render_bind_group.as_ref().expect("render bind group"), &[]);
+            pass.set_bind_group(0, &self.bind_group, &[]);
             pass.draw(0..6, 0..self.population);
         }
 
@@ -533,14 +495,6 @@ impl GpuState {
         frame.present();
         Ok(())
     }
-}
-
-impl GpuState {
-    // Helper kept separate so surface sizing does not depend on platform-specific window APIs.
-}
-
-fn surface_size(_surface: &wgpu::Surface<'_>) -> PhysicalSize<u32> {
-    PhysicalSize::new(1280, 720)
 }
 
 fn make_agents(count: usize) -> Vec<Agent> {
