@@ -330,6 +330,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let cpu_positions = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
             let cpu_elapsed = cpu_start.elapsed().as_nanos();
 
+            let gpu_start = Instant::now();
             queue.write_buffer(
                 &position_buffer,
                 0,
@@ -341,7 +342,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         .collect::<Vec<_>>(),
                 ),
             );
-            let gpu_start = Instant::now();
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("jacobi-resolution-encoder"),
             });
