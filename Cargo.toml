@@ -35,6 +35,11 @@ path = "src/bin/gpu_narrow_phase.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "gpu-overlap-resolution"
+path = "src/bin/gpu_overlap_resolution.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "gpu-visualization"
 path = "src/bin/gpu_visualization.rs"
 required-features = ["desktop"]
