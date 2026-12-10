@@ -12,6 +12,8 @@ if errorlevel 1 (
 
 set POPULATION=100000
 if not "%~1"=="" set POPULATION=%~1
+set RESULTS_PATH=gpu-visualization-results.json
+if not "%~2"=="" set RESULTS_PATH=%~2
 
 echo ========================================
 echo   COLLISION LAB - GPU-2 VISUALIZATION
@@ -20,9 +22,10 @@ echo Entidades: %POPULATION%
 echo.
 echo Controles: ESPACO pausa/retoma; ESC fecha.
 echo A simulacao e a renderizacao permanecem na GPU.
+echo JSON de resultados: %RESULTS_PATH%
 echo.
 
-cargo run --release --features desktop --bin gpu-visualization -- %POPULATION%
+cargo run --release --features desktop --bin gpu-visualization -- %POPULATION% %RESULTS_PATH%
 
 if errorlevel 1 (
     echo.
