@@ -120,6 +120,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         info.name, info.device_type, info.backend
     );
 
+    // Captura erros de validacao do WGSL para evitar panic antes do diagnostico.
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("gpu-spatial-hash-shader"),
         source: wgpu::ShaderSource::Wgsl(
@@ -209,6 +211,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .into(),
         ),
     });
+
+    if let Some(error) = pollster::block_on(device.pop_error_scope()) {
+        eprintln!("Falha ao criar o modulo WGSL: {error}");
+        return Err("o modulo WGSL de GPU-3A foi rejeitado pelo wgpu".into());
+    }
 
     let compilation_info = pollster::block_on(shader.get_compilation_info());
     let shader_errors: Vec<_> = compilation_info
