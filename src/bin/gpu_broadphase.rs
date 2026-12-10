@@ -181,8 +181,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
                     let base_cell = cell_of(agents[index].position);
                     var found = 0u;
-                    for (var dy = -1; dy <= 1; dy = dy + 1) {
-                        for (var dx = -1; dx <= 1; dx = dx + 1) {
+                    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+                        for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
                             let target = base_cell + vec2<i32>(dx, dy);
                             let bucket = hash_cell(target);
                             let entries = min(atomicLoad(&bucket_counts[bucket]), BUCKET_CAPACITY);
@@ -209,6 +209,26 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .into(),
         ),
     });
+
+    let compilation_info = pollster::block_on(shader.get_compilation_info());
+    let shader_errors: Vec<_> = compilation_info
+        .messages
+        .iter()
+        .filter(|message| message.message_type == wgpu::CompilationMessageType::Error)
+        .collect();
+    if !shader_errors.is_empty() {
+        for message in shader_errors {
+            if let Some(location) = message.location {
+                eprintln!(
+                    "Erro WGSL na linha {}, coluna {}: {}",
+                    location.line_number, location.line_position, message.message
+                );
+            } else {
+                eprintln!("Erro WGSL: {}", message.message);
+            }
+        }
+        return Err("o shader WGSL de GPU-3A nao compilou".into());
+    }
 
     let insert_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("spatial-hash-insert-pipeline"),
