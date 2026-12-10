@@ -411,10 +411,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
             label: Some("circle-narrow-phase-bind-group"),
             layout: &narrow_pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: candidate_counts_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: candidates_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: collision_flags_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: agent_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: candidate_counts_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: candidates_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: collision_flags_buffer.as_entire_binding(),
+                },
             ],
         });
 
@@ -450,8 +462,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             let counts_offset = 0;
             let candidates_offset = (population as u64) * 4;
-            let flags_offset = candidates_offset + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
-            let overflow_offset = flags_offset + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
+            let flags_offset =
+                candidates_offset + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
+            let overflow_offset =
+                flags_offset + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
             encoder.copy_buffer_to_buffer(
                 &candidate_counts_buffer,
                 0,
@@ -477,7 +491,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 pass.dispatch_workgroups(population.div_ceil(WORKGROUP_SIZE as usize) as u32, 1, 1);
             }
             encoder.copy_buffer_to_buffer(
-                &collision_flags_buffer, 0, &readback, flags_offset,
+                &collision_flags_buffer,
+                0,
+                &readback,
+                flags_offset,
                 (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4,
             );
             let submission = queue.submit([encoder.finish()]);
@@ -494,12 +511,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         + (i * MAX_CANDIDATES_PER_AGENT as usize + slot) * 4;
                     let other = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
                     current_pairs.insert((i as u32, other));
-                    let flag_offset = flags_offset as usize
-                        + (i * MAX_CANDIDATES_PER_AGENT as usize + slot) * 4;
-                    let is_collision = u32::from_le_bytes(
-                        bytes[flag_offset..flag_offset + 4].try_into()?
-                    ) != 0;
-                    if is_collision { current_collisions.insert((i as u32, other)); }
+                    let flag_offset =
+                        flags_offset as usize + (i * MAX_CANDIDATES_PER_AGENT as usize + slot) * 4;
+                    let is_collision =
+                        u32::from_le_bytes(bytes[flag_offset..flag_offset + 4].try_into()?) != 0;
+                    if is_collision {
+                        current_collisions.insert((i as u32, other));
+                    }
                 }
             }
             let overflow_start = overflow_offset as usize;
@@ -522,8 +540,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
         let candidate_pairs_match = cpu_set == gpu_pairs;
         let collision_pairs_match = cpu_collision_set == gpu_collision_pairs;
-        let validation_passed = candidate_pairs_match && collision_pairs_match
-            && bucket_overflow == 0 && candidate_overflow == 0;
+        let validation_passed = candidate_pairs_match
+            && collision_pairs_match
+            && bucket_overflow == 0
+            && candidate_overflow == 0;
         println!(
             "  candidatos CPU/GPU: {}/{} | colisoes CPU/GPU: {}/{} | validacao: {} | overflow: {}/{}",
             cpu_set.len(),
@@ -635,11 +655,15 @@ fn cpu_spatial_hash_pairs(agents: &[Agent]) -> Vec<(u32, u32)> {
 fn cpu_circle_narrow_phase(agents: &[Agent], candidates: &[(u32, u32)]) -> HashSet<(u32, u32)> {
     let diameter = AGENT_RADIUS * 2.0;
     let diameter_squared = diameter * diameter;
-    candidates.iter().copied().filter(|&(a, b)| {
-        let dx = agents[a as usize].position[0] - agents[b as usize].position[0];
-        let dy = agents[a as usize].position[1] - agents[b as usize].position[1];
-        dx * dx + dy * dy < diameter_squared
-    }).collect()
+    candidates
+        .iter()
+        .copied()
+        .filter(|&(a, b)| {
+            let dx = agents[a as usize].position[0] - agents[b as usize].position[0];
+            let dy = agents[a as usize].position[1] - agents[b as usize].position[1];
+            dx * dx + dy * dy < diameter_squared
+        })
+        .collect()
 }
 
 fn median(values: &[u128]) -> u128 {
