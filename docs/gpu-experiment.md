@@ -151,9 +151,10 @@ Implementado em `src/bin/gpu_overlap_resolution.rs`, sem alterar GPU-3A, GPU-3B 
 - Executa oito iterações Jacobi-style. Em cada iteração, todos os contatos calculam correções usando o mesmo snapshot de posições.
 - Cada contato divide a correção de penetração igualmente entre as duas entidades, com fator de relaxamento 0,8.
 - A lista fixa de contatos é convertida em uma estrutura CSR de vizinhos. Um thread por entidade percorre seus vizinhos e acumula localmente as correções inteiras em ponto fixo (escala 1.000.000); um dispatch separado aplica todas as correções simultaneamente. Essa estratégia evita contenção e dependência de atomics globais.
-- CPU e GPU usam o mesmo conjunto fixo de contatos, as mesmas oito iterações, fator de relaxamento e quantização. O teste compara posições finais com tolerância absoluta de 0,00002 e também compara a quantidade de contatos ainda sobrepostos.
+- O diagnóstico mantém duas referências CPU: solver por pares (cada contato atualiza os dois agentes) e solver por agente (mesma estrutura CSR da GPU). A validação principal compara CPU por agente com GPU por agente; também registra o erro entre as duas referências CPU para localizar divergências de formulação/ordem.
+- CPU e GPU usam o mesmo conjunto fixo de vizinhos, oito iterações, fator de relaxamento e quantização. A tolerância absoluta continua em 0,00002; não é aumentada para mascarar divergências. A contagem de contatos ainda sobrepostos também é comparada.
 - Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repetições.
-- O JSON registra hardware, quantidade inicial de contatos, contatos ainda sobrepostos, erro máximo de posição e tempos CPU/GPU.
+- O JSON registra hardware, contatos iniciais, pares ainda sobrepostos, erro par-CPU versus agente-CPU, erro agente-CPU versus GPU e tempos.
 - JSON padrão: `gpu-overlap-resolution-results.json`; um caminho alternativo pode ser passado como primeiro argumento.
 
 Executar:
@@ -164,4 +165,4 @@ cargo run --release --features desktop --bin gpu-overlap-resolution
 
 Ou executar `run-gpu-overlap-resolution.bat`.
 
-A medição GPU ponta a ponta inclui upload das posições, da estrutura CSR de vizinhos, oito iterações (acumulação por entidade e aplicação) e readback. Não há GPU timestamp queries, portanto não é reportado o tempo isolado dos shaders. A lista fixa de contatos é intencional nesta etapa: a atualização da broadphase/narrow phase entre iterações será avaliada na integração posterior, não neste teste isolado.
+A medição CPU usa o solver por agente em CSR. A medição GPU ponta a ponta inclui upload das posições, da estrutura CSR de vizinhos, oito iterações (acumulação por entidade e aplicação) e readback. Não há GPU timestamp queries, portanto não é reportado o tempo isolado dos shaders. A lista fixa de contatos é intencional nesta etapa: a atualização da broadphase/narrow phase entre iterações será avaliada na integração posterior, não neste teste isolado.
