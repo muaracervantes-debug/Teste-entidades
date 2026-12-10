@@ -112,7 +112,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let info = adapter.get_info();
     let limits = adapter.limits();
-    println!("Adaptador: {} | {:?} | {:?}", info.name, info.device_type, info.backend);
+    println!(
+        "Adaptador: {} | {:?} | {:?}",
+        info.name, info.device_type, info.backend
+    );
 
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
@@ -156,9 +159,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ),
     });
 
-    let bind_group_layout =
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu-movement-bind-group-layout"),
+    let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("gpu-movement-bind-group-layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -180,8 +182,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     },
                     count: None,
                 },
-            ],
-        });
+        ],
+    });
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("gpu-movement-pipeline-layout"),
