@@ -31,6 +31,7 @@ struct App {
     paused: bool,
     last_fps_update: Instant,
     frames_since_update: u32,
+    initialization_error: Option<String>,
 }
 
 struct GpuState {
@@ -58,6 +59,7 @@ impl App {
             paused: false,
             last_fps_update: Instant::now(),
             frames_since_update: 0,
+            initialization_error: None,
         }
     }
 }
@@ -75,6 +77,7 @@ impl ApplicationHandler for App {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 eprintln!("Falha ao criar janela: {error}");
+                self.initialization_error = Some(format!("falha ao criar janela: {error}"));
                 event_loop.exit();
                 return;
             }
@@ -92,6 +95,7 @@ impl ApplicationHandler for App {
             }
             Err(error) => {
                 eprintln!("Falha ao inicializar GPU-2: {error}");
+                self.initialization_error = Some(format!("falha ao inicializar GPU-2: {error}"));
                 event_loop.exit();
             }
         }
@@ -582,5 +586,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App::new(population);
     event_loop.run_app(&mut app)?;
+    if let Some(error) = app.initialization_error {
+        return Err(error.into());
+    }
     Ok(())
 }
