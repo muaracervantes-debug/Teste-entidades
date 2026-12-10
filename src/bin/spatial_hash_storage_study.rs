@@ -454,7 +454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     repetitions: 9,
                     timing: timing(samples),
                     allocations: last_snapshot,
-                    spatial_hash: last_counts.expect("five samples were run"),
+                    spatial_hash: last_counts.expect("nine samples were run"),
                     matches_reference,
                 });
                 println!(
