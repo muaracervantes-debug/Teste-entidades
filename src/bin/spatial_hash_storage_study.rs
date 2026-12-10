@@ -176,7 +176,11 @@ enum Strategy {
 }
 
 impl Strategy {
-    const ALL: [Self; 3] = [Self::HashNQuarter, Self::HashNSixteenth, Self::HashNThirtySecond];
+    const ALL: [Self; 3] = [
+        Self::HashNQuarter,
+        Self::HashNSixteenth,
+        Self::HashNThirtySecond,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -306,13 +310,14 @@ fn detect(
                 for_each_cell(b, |cell| *counts.entry(cell).or_default() += 1);
             }
             occupied_cells = counts.len();
-            let mut cells: HashMap<(i64, i64), Vec<usize>> =
-                HashMap::with_capacity(counts.len());
+            let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(counts.len());
             for (cell, count) in counts {
                 cells.insert(cell, Vec::with_capacity(count));
             }
             for (index, &b) in bounds.iter().enumerate() {
-                for_each_cell(b, |cell| cells.get_mut(&cell).expect("counted cell").push(index));
+                for_each_cell(b, |cell| {
+                    cells.get_mut(&cell).expect("counted cell").push(index)
+                });
             }
             for (&cell, indices) in &cells {
                 max_cell_occupancy = max_cell_occupancy.max(indices.len());
@@ -402,8 +407,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ScenarioKind::UniformDistribution,
     ];
     let cell_size = 50.0f32;
-    let mut results =
-        Vec::with_capacity(scenarios.len() * populations.len() * Strategy::ALL.len());
+    let mut results = Vec::with_capacity(scenarios.len() * populations.len() * Strategy::ALL.len());
 
     for (scenario_index, scenario) in scenarios.into_iter().enumerate() {
         for (population_index, &agent_count) in populations.iter().enumerate() {
