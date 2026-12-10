@@ -310,7 +310,14 @@ fn detect(
             }
             for (&cell, indices) in &cells {
                 max_cell_occupancy = max_cell_occupancy.max(indices.len());
-                append_group_pairs(world, &bounds, cell, indices, &mut pairs, &mut candidate_pairs);
+                append_group_pairs(
+                    world,
+                    &bounds,
+                    cell,
+                    indices,
+                    &mut pairs,
+                    &mut candidate_pairs,
+                );
             }
         }
         Strategy::ContiguousEntries => {
