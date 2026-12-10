@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use collision_lab::{Agent, CollisionPair, ScenarioConfig, ScenarioKind, World, WorldBounds};
+use collision_lab::{CollisionDetector, CollisionPair, ScenarioConfig, ScenarioKind, World, WorldBounds};
 use glam::Vec2;
 use serde::Serialize;
 
@@ -308,8 +308,22 @@ fn detect(world: &World, cell_size: f32, strategy: Strategy) -> (Vec<CollisionPa
                     end += 1;
                 }
                 max_cell_occupancy = max_cell_occupancy.max(end - start);
-                let indices: Vec<usize> = entries[start..end].iter().map(|entry| entry.2).collect();
-                append_group_pairs(world, &bounds, cell, &indices, &mut pairs, &mut candidate_pairs);
+                let group = &entries[start..end];
+                for i in 0..group.len() {
+                    for j in (i + 1)..group.len() {
+                        let a = group[i].2;
+                        let b = group[j].2;
+                        let ba = bounds[a];
+                        let bb = bounds[b];
+                        if cell != (ba.min_x.max(bb.min_x), ba.min_y.max(bb.min_y)) {
+                            continue;
+                        }
+                        candidate_pairs += 1;
+                        if overlaps(world, a, b) {
+                            pairs.push(CollisionPair { a, b });
+                        }
+                    }
+                }
                 start = end;
             }
         }
