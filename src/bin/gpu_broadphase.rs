@@ -362,6 +362,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             encoder.copy_buffer_to_buffer(&overflow_buffer, 0, &readback, overflow_offset, 8);
             let submission = queue.submit([encoder.finish()]);
             let mapped = map_readback(&device, &readback, submission)?;
+            let gpu_elapsed_ns = start.elapsed().as_nanos();
             let bytes = &mapped;
             let mut current_pairs = HashSet::new();
             for i in 0..population {
@@ -387,7 +388,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 candidate_overflow = candidate_count;
             }
             if run_index >= WARMUPS {
-                gpu_times.push(start.elapsed().as_nanos());
+                gpu_times.push(gpu_elapsed_ns);
             }
         }
 
