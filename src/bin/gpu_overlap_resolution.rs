@@ -198,14 +198,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 @group(2) @binding(0)
                 var<storage, read_write> apply_positions: array<vec2<f32>>;
                 @group(2) @binding(1)
-                var<storage, read> apply_corrections: array<atomic<i32>>;
+                var<storage, read> correction_values: array<atomic<i32>>;
 
                 @compute @workgroup_size(256)
                 fn apply_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
                     let index = id.x;
                     if (index >= arrayLength(&apply_positions)) { return; }
-                    let x = f32(atomicLoad(&apply_corrections[index * 2u])) / SCALE;
-                    let y = f32(atomicLoad(&apply_corrections[index * 2u + 1u])) / SCALE;
+                    let x = f32(atomicLoad(&correction_values[index * 2u])) / SCALE;
+                    let y = f32(atomicLoad(&correction_values[index * 2u + 1u])) / SCALE;
                     apply_positions[index] = apply_positions[index] + vec2<f32>(x, y);
                 }
             "#
