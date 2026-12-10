@@ -13,40 +13,50 @@ Investigar se transferir a atualizacao em massa das entidades para a GPU reduz o
 - O executavel e o benchmark atuais continuam headless por padrao.
 - A CI existente valida o build headless e compila a feature `desktop`.
 
-## Escopo por etapas
+## GPU-0 — Validacao do ambiente
 
-### GPU-0 — Validacao do ambiente
-
-O primeiro utilitario foi adicionado em `src/bin/gpu_probe.rs`. Para compilar e executar em uma maquina com drivers instalados:
+O utilitario `src/bin/gpu_probe.rs` lista adaptadores, seleciona um, cria um device, executa um compute shader que transforma `41` em `42` e faz readback:
 
 ```bash
 cargo run --release --features desktop --bin gpu-probe
 ```
 
-O comando lista os adaptadores, seleciona o de maior desempenho, cria um device, executa um compute shader que transforma `41` em `42` e faz readback para validar o resultado. A execucao exige um adaptador acessivel; a compilacao pode ser feita sem executar o probe.
+GPU-0 foi executado localmente com sucesso em uma Intel UHD Graphics usando Vulkan. O resultado confirmou a execucao do shader e o readback.
 
-1. Enumerar adaptadores disponiveis via wgpu.
-2. Registrar nome, fabricante, tipo de dispositivo, backend e limites relevantes.
-3. Criar um device e executar um compute shader minimo.
-4. Ler de volta um pequeno resultado para confirmar que o trabalho foi executado na GPU.
-5. Tratar ausencia de adaptador ou falha de inicializacao como diagnostico claro, sem quebrar os testes CPU.
+## GPU-1 — Movimento de entidades
 
-### GPU-1 — Movimento de entidades
+Implementado em `src/bin/gpu_movement.rs`, sem colisao e sem alterar o caminho CPU.
 
-- Representar cada entidade em um layout de memoria compativel entre Rust e WGSL.
-- Inicializar dados deterministas para comparacao.
-- Executar integracao simples de posicao na GPU.
-- Testar 1.000, 10.000, 50.000 e 100.000 entidades.
-- Validar alguns resultados contra a mesma integracao executada na CPU.
-- Medir separadamente upload, dispatch, readback e tempo total. Nao comparar apenas o tempo do shader se houver custo de transferencia.
+O teste executa:
+- Populacoes de 1.000, 10.000, 50.000 e 100.000 entidades.
+- Estado inicial deterministico compartilhado entre CPU e GPU.
+- Integracao explicita `position += velocity * dt`, com timestep de 1/60 s.
+- Um warmup e cinco repeticoes medidas por populacao.
+- Validacao numerica de todas as posicoes GPU contra a referencia CPU, com tolerancia absoluta de 1e-5.
+- Medicao CPU, upload e sincronizacao, codificacao CPU dos comandos, dispatch + readback + sincronizacao e tempo total GPU ponta a ponta.
+- Mediana das repeticoes e fator CPU/GPU total.
 
-### GPU-2 — Visualizacao
+Executar pelo terminal:
+
+```bash
+cargo run --release --features desktop --bin gpu-movement
+```
+
+Ou executar `run-gpu-movement.bat` na raiz do repositorio. O arquivo JSON e salvo como `gpu-movement-results.json` por padrao. Um caminho alternativo pode ser passado como argumento ao binario.
+
+### Interpretacao das medicoes
+
+A implementacao nao habilita GPU timestamp queries. Portanto, nao afirma medir isoladamente o tempo de execucao do shader. `gpu_upload_and_sync_ns` mede a escrita do buffer e a espera pela conclusao; `gpu_compute_plus_readback_sync_ns` inclui dispatch, copia do buffer e espera pelo mapeamento; `gpu_end_to_end_ns` inclui upload, sincronizacao, dispatch e readback. O tempo de decodificacao/validacao no host fica fora da janela GPU ponta a ponta.
+
+A comparacao CPU/GPU e um microbenchmark de integracao simples, nao uma conclusao sobre desempenho do jogo completo. O custo de criar buffers e bind groups esta dentro do tempo total GPU, pois faz parte do caminho atual do prototipo.
+
+## GPU-2 — Visualizacao
 
 - Usar winit + wgpu para abrir uma janela.
 - Renderizar entidades por instancing ou outra abordagem em lote.
 - Manter a renderizacao fora do benchmark headless de colisao.
 
-### GPU-3 — Colisoes
+## GPU-3 — Colisoes
 
 - Investigar broadphase, narrow phase e overlap resolution em GPU.
 - So implementar depois de validar movimento e layout de dados.
@@ -64,4 +74,4 @@ O comando lista os adaptadores, seleciona o de maior desempenho, cria um device,
 
 ## Criterio para avancar
 
-A etapa GPU-0 precisa compilar e executar em um computador com adaptador compativel. A etapa GPU-1 so avanca quando os resultados GPU forem validados contra a CPU e as medicoes incluirem os custos de transferencia e sincronizacao.
+GPU-1 so deve ser avaliado apos execucao local, verificacao do JSON e validacao numerica aprovada para as quatro populacoes. O proximo passo e analisar os custos de transferencia e sincronizacao antes de considerar otimizacoes ou GPU-2.
