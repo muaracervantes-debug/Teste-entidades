@@ -153,14 +153,6 @@ impl ApplicationHandler for App {
                                 self.last_fps_update = Instant::now();
                             }
                         }
-                        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                            gpu.reconfigure();
-                        }
-                        Err(wgpu::SurfaceError::Timeout) => {}
-                        Err(wgpu::SurfaceError::OutOfMemory) => {
-                            eprintln!("GPU sem memoria disponivel para continuar.");
-                            event_loop.exit();
-                        }
                         Err(error) => {
                             eprintln!("Erro ao renderizar frame: {error}");
                             event_loop.exit();
@@ -437,7 +429,7 @@ impl GpuState {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -472,8 +464,21 @@ impl GpuState {
         self.surface.configure(&self.device, &self.config);
     }
 
-    fn render(&mut self, simulate: bool) -> Result<(), wgpu::SurfaceError> {
-        let frame = self.surface.get_current_texture()?;
+    fn render(&mut self, simulate: bool) -> Result<(), &'static str> {
+        let (frame, reconfigure_after_present) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.reconfigure();
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err("erro de validacao ao adquirir a superficie");
+            }
+        };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -513,6 +518,7 @@ impl GpuState {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
             pass.set_bind_group(0, &self.render_bind_group, &[]);
@@ -521,6 +527,9 @@ impl GpuState {
 
         self.queue.submit([encoder.finish()]);
         frame.present();
+        if reconfigure_after_present {
+            self.reconfigure();
+        }
         Ok(())
     }
 }
