@@ -30,6 +30,11 @@ path = "src/bin/gpu_broadphase.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "gpu-narrow-phase"
+path = "src/bin/gpu_narrow_phase.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "gpu-visualization"
 path = "src/bin/gpu_visualization.rs"
 required-features = ["desktop"]
