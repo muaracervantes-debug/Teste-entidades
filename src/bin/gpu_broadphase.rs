@@ -115,7 +115,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("nao foi possivel criar device GPU: {error}"))?;
 
     println!("Collision Lab | GPU-3A Spatial Hash");
-    println!("Adaptador: {} | {:?} | {:?}", info.name, info.device_type, info.backend);
+    println!(
+        "Adaptador: {} | {:?} | {:?}",
+        info.name, info.device_type, info.backend
+    );
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("gpu-spatial-hash-shader"),
@@ -228,10 +231,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     for population in POPULATIONS {
         println!("Populacao: {population}");
         let agents = make_agents(population);
-        let gpu_agents: Vec<GpuAgent> = agents.iter().map(|a| GpuAgent {
-            position: a.position,
-            velocity: a.velocity,
-        }).collect();
+        let gpu_agents: Vec<GpuAgent> = agents
+            .iter()
+            .map(|a| GpuAgent {
+                position: a.position,
+                velocity: a.velocity,
+            })
+            .collect();
         let cpu_start = Instant::now();
         let cpu_pairs = cpu_spatial_hash_pairs(&agents);
         let cpu_elapsed = cpu_start.elapsed().as_nanos();
@@ -269,7 +275,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let overflow_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("spatial-hash-overflow"),
             size: 8,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let readback_size = (population as u64) * 4
@@ -335,10 +343,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             let counts_offset = 0;
             let candidates_offset = (population as u64) * 4;
-            let overflow_offset = candidates_offset
-                + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
-            encoder.copy_buffer_to_buffer(&candidate_counts_buffer, 0, &readback, counts_offset, (population as u64) * 4);
-            encoder.copy_buffer_to_buffer(&candidates_buffer, 0, &readback, candidates_offset, (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4);
+            let overflow_offset =
+                candidates_offset + (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4;
+            encoder.copy_buffer_to_buffer(
+                &candidate_counts_buffer,
+                0,
+                &readback,
+                counts_offset,
+                (population as u64) * 4,
+            );
+            encoder.copy_buffer_to_buffer(
+                &candidates_buffer,
+                0,
+                &readback,
+                candidates_offset,
+                (population as u64) * (MAX_CANDIDATES_PER_AGENT as u64) * 4,
+            );
             encoder.copy_buffer_to_buffer(&overflow_buffer, 0, &readback, overflow_offset, 8);
             let submission = queue.submit([encoder.finish()]);
             let mapped = map_readback(&device, &readback, submission)?;
@@ -348,14 +368,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let count_offset = i * 4;
                 let count = u32::from_le_bytes(bytes[count_offset..count_offset + 4].try_into()?);
                 for slot in 0..count as usize {
-                    let offset = candidates_offset as usize + (i * MAX_CANDIDATES_PER_AGENT as usize + slot) * 4;
+                    let offset = candidates_offset as usize
+                        + (i * MAX_CANDIDATES_PER_AGENT as usize + slot) * 4;
                     let other = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
                     current_pairs.insert((i as u32, other));
                 }
             }
             let overflow_start = overflow_offset as usize;
-            let bucket_count = u32::from_le_bytes(bytes[overflow_start..overflow_start + 4].try_into()?);
-            let candidate_count = u32::from_le_bytes(bytes[overflow_start + 4..overflow_start + 8].try_into()?);
+            let bucket_count =
+                u32::from_le_bytes(bytes[overflow_start..overflow_start + 4].try_into()?);
+            let candidate_count =
+                u32::from_le_bytes(bytes[overflow_start + 4..overflow_start + 8].try_into()?);
             drop(mapped);
             readback.unmap();
             if run_index == WARMUPS {
@@ -369,11 +392,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
 
         let candidate_pairs_match = cpu_set == gpu_pairs;
-        let validation_passed = candidate_pairs_match && bucket_overflow == 0 && candidate_overflow == 0;
+        let validation_passed =
+            candidate_pairs_match && bucket_overflow == 0 && candidate_overflow == 0;
         println!(
             "  CPU pares: {} | GPU pares: {} | validacao: {} | overflow: {}/{}",
-            cpu_set.len(), gpu_pairs.len(), if validation_passed { "OK" } else { "FALHOU" },
-            bucket_overflow, candidate_overflow
+            cpu_set.len(),
+            gpu_pairs.len(),
+            if validation_passed { "OK" } else { "FALHOU" },
+            bucket_overflow,
+            candidate_overflow
         );
         results.push(PopulationResult {
             population,
@@ -389,7 +416,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             gpu_end_to_end_median_ns: median(&gpu_times),
         });
         if !validation_passed {
-            return Err(format!("Spatial Hash GPU divergiu da referencia CPU em {population} entidades").into());
+            return Err(format!(
+                "Spatial Hash GPU divergiu da referencia CPU em {population} entidades"
+            )
+            .into());
         }
     }
 
@@ -423,21 +453,28 @@ async fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn make_agents(count: usize) -> Vec<Agent> {
-    (0..count).map(|index| {
-        let i = index as u32;
-        let x = ((i.wrapping_mul(37) % 10_007) as f32 / 10_007.0) * 1.9 - 0.95;
-        let y = ((i.wrapping_mul(91).wrapping_add(17) % 8_191) as f32 / 8_191.0) * 1.9 - 0.95;
-        let vx = (((i.wrapping_mul(13) % 101) as f32) - 50.0) * 0.002;
-        let vy = (((i.wrapping_mul(29).wrapping_add(7) % 97) as f32) - 48.0) * 0.002;
-        Agent { position: [x, y], velocity: [vx, vy] }
-    }).collect()
+    (0..count)
+        .map(|index| {
+            let i = index as u32;
+            let x = ((i.wrapping_mul(37) % 10_007) as f32 / 10_007.0) * 1.9 - 0.95;
+            let y = ((i.wrapping_mul(91).wrapping_add(17) % 8_191) as f32 / 8_191.0) * 1.9 - 0.95;
+            let vx = (((i.wrapping_mul(13) % 101) as f32) - 50.0) * 0.002;
+            let vy = (((i.wrapping_mul(29).wrapping_add(7) % 97) as f32) - 48.0) * 0.002;
+            Agent {
+                position: [x, y],
+                velocity: [vx, vy],
+            }
+        })
+        .collect()
 }
 
 fn cpu_spatial_hash_pairs(agents: &[Agent]) -> Vec<(u32, u32)> {
     let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
     for (index, agent) in agents.iter().enumerate() {
-        let cell = ((agent.position[0] / CELL_SIZE).floor() as i32,
-                    (agent.position[1] / CELL_SIZE).floor() as i32);
+        let cell = (
+            (agent.position[0] / CELL_SIZE).floor() as i32,
+            (agent.position[1] / CELL_SIZE).floor() as i32,
+        );
         cells.entry(cell).or_default().push(index as u32);
     }
     let mut pairs = Vec::new();
@@ -472,7 +509,9 @@ fn map_readback<'a>(
 ) -> Result<wgpu::BufferView<'a>, Box<dyn Error>> {
     let slice = buffer.slice(..);
     let (sender, receiver) = mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
     device.poll(wgpu::PollType::Wait {
         submission_index: submission,
         timeout: Some(Duration::from_secs(60)),
