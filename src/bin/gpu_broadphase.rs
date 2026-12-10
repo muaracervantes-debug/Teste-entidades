@@ -14,9 +14,9 @@ const WARMUPS: usize = 1;
 const REPETITIONS: usize = 5;
 const WORKGROUP_SIZE: u32 = 256;
 const CELL_SIZE: f32 = 0.009;
-const HASH_SIZE: u32 = 262_144;
-const BUCKET_CAPACITY: u32 = 8;
-const MAX_CANDIDATES_PER_AGENT: u32 = 9 * BUCKET_CAPACITY;
+const HASH_SIZE: u32 = 131_072;
+const BUCKET_CAPACITY: u32 = 32;
+const MAX_CANDIDATES_PER_AGENT: u32 = 72;
 
 #[derive(Clone, Copy)]
 struct Agent {
@@ -145,8 +145,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 var<storage, read_write> overflow: array<atomic<u32>>;
 
                 const CELL_SIZE: f32 = 0.009;
-                const HASH_SIZE: u32 = 262144u;
-                const BUCKET_CAPACITY: u32 = 8u;
+                const HASH_SIZE: u32 = 131072u;
+                const BUCKET_CAPACITY: u32 = 32u;
                 const MAX_CANDIDATES: u32 = 72u;
 
                 fn cell_of(position: vec2<f32>) -> vec2<i32> {
