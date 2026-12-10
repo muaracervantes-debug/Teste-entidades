@@ -125,7 +125,7 @@ fn snapshot() -> AllocationSnapshot {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 struct Timing {
-    samples_ms: [f64; 5],
+    samples_ms: [f64; 9],
     mean_ms: f64,
     min_ms: f64,
     max_ms: f64,
@@ -166,16 +166,20 @@ struct Bounds {
 enum Strategy {
     Hash2N,
     HashNQuarter,
+    HashNEighth,
     HashNSixteenth,
+    HashNThirtySecond,
     PrecountBuckets,
     ContiguousEntries,
 }
 
 impl Strategy {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Hash2N,
         Self::HashNQuarter,
+        Self::HashNEighth,
         Self::HashNSixteenth,
+        Self::HashNThirtySecond,
         Self::PrecountBuckets,
         Self::ContiguousEntries,
     ];
@@ -184,7 +188,9 @@ impl Strategy {
         match self {
             Self::Hash2N => "HashMap_2x_entities_current",
             Self::HashNQuarter => "HashMap_entities_over_4",
+            Self::HashNEighth => "HashMap_entities_over_8",
             Self::HashNSixteenth => "HashMap_entities_over_16",
+            Self::HashNThirtySecond => "HashMap_entities_over_32",
             Self::PrecountBuckets => "HashMap_precounted_bucket_capacity",
             Self::ContiguousEntries => "Contiguous_sorted_cell_entries",
         }
@@ -269,11 +275,17 @@ fn detect(
     let mut max_cell_occupancy = 0usize;
 
     match strategy {
-        Strategy::Hash2N | Strategy::HashNQuarter | Strategy::HashNSixteenth => {
+        Strategy::Hash2N
+        | Strategy::HashNQuarter
+        | Strategy::HashNEighth
+        | Strategy::HashNSixteenth
+        | Strategy::HashNThirtySecond => {
             let capacity = match strategy {
                 Strategy::Hash2N => world.len().saturating_mul(2),
                 Strategy::HashNQuarter => world.len() / 4,
+                Strategy::HashNEighth => world.len() / 8,
                 Strategy::HashNSixteenth => world.len() / 16,
+                Strategy::HashNThirtySecond => world.len() / 32,
                 _ => unreachable!(),
             };
             let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(capacity);
@@ -371,7 +383,7 @@ fn detect(
     (pairs, counts)
 }
 
-fn timing(samples: [f64; 5]) -> Timing {
+fn timing(samples: [f64; 9]) -> Timing {
     Timing {
         mean_ms: samples.iter().sum::<f64>() / samples.len() as f64,
         min_ms: samples.iter().copied().fold(f64::INFINITY, f64::min),
@@ -409,7 +421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             for strategy in Strategy::ALL {
                 let _ = detect(&world, cell_size, strategy);
-                let mut samples = [0.0f64; 5];
+                let mut samples = [0.0f64; 9];
                 let mut last_snapshot = AllocationSnapshot {
                     allocations: 0,
                     reallocations: 0,
@@ -439,7 +451,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cell_size,
                     strategy: strategy.name().to_owned(),
                     warmup_runs: 1,
-                    repetitions: 5,
+                    repetitions: 9,
                     timing: timing(samples),
                     allocations: last_snapshot,
                     spatial_hash: last_counts.expect("five samples were run"),
@@ -456,11 +468,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let case_count = results.len();
     let report = serde_json::json!({
         "format_version": 1,
-        "methodology": "SpatialHash storage strategy comparison; deterministic worlds; fixed cell_size 50; one warmup and five timed repetitions; no solver; world generation and reference detection excluded from measurements. Allocation counters are sampled on the final repetition.",
+        "methodology": "SpatialHash storage strategy comparison; deterministic worlds; fixed cell_size 50; one warmup and nine timed repetitions; no solver; world generation and reference detection excluded from measurements. Allocation counters are sampled on the final repetition.",
         "strategies": [
             "Current HashMap capacity 2x entities with per-cell Vec growth",
             "HashMap capacity entities/4 with per-cell Vec growth",
+            "HashMap capacity entities/8 with per-cell Vec growth",
             "HashMap capacity entities/16 with per-cell Vec growth",
+            "HashMap capacity entities/32 with per-cell Vec growth",
             "Two-pass per-cell occupancy counting and exact Vec capacity reservation",
             "One contiguous sorted (cell_x, cell_y, agent_index) entry vector"
         ],
