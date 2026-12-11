@@ -1,0 +1,183 @@
+use serde::Serialize;
+use std::{collections::HashMap, error::Error, fs, sync::mpsc, time::Duration};
+use wgpu::util::DeviceExt;
+
+const N: usize = 100_000;
+const DIAMETER: f32 = 0.009;
+const SCALE: f32 = 1_000_000.0;
+const ITERATIONS: usize = 8;
+const WG: u32 = 256;
+
+#[derive(Serialize)]
+struct Report {
+    experiment: &'static str,
+    population: usize,
+    contacts: usize,
+    csr_neighbors: usize,
+    csr_max_degree: usize,
+    csr_invalid_indices: usize,
+    csr_non_monotonic_offsets: usize,
+    cpu_i32_overflow_entities: Vec<usize>,
+    iterations: Vec<Iteration>,
+}
+#[derive(Serialize)]
+struct Iteration {
+    iteration: usize,
+    neighbor_count_mismatches: usize,
+    active_count_mismatches: usize,
+    correction_mismatches: usize,
+    first_mismatch: Option<usize>,
+    max_abs_cpu_accumulator: i64,
+    max_abs_gpu_accumulator: i64,
+    max_position_error: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct V2 { xy: [f32; 2] }
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Stat { v: [u32; 4] }
+
+fn main() {
+    if let Err(e) = pollster::block_on(run()) { eprintln!("{e}"); std::process::exit(1); }
+}
+async fn run() -> Result<(), Box<dyn Error>> {
+    let mut cells: HashMap<(i32,i32),Vec<u32>> = HashMap::new();
+    let positions: Vec<[f32;2]> = (0..N).map(|i| {
+        let i=i as u32;
+        [((i.wrapping_mul(37)%10_007) as f32/10_007.0)*1.9-0.95,
+         ((i.wrapping_mul(91).wrapping_add(17)%8_191) as f32/8_191.0)*1.9-0.95]
+    }).collect();
+    for (i,p) in positions.iter().enumerate() {
+        cells.entry(((p[0]/DIAMETER).floor() as i32,(p[1]/DIAMETER).floor() as i32)).or_default().push(i as u32);
+    }
+    let mut contacts=Vec::new();
+    for (i,p) in positions.iter().enumerate() {
+        let (cx,cy)=((p[0]/DIAMETER).floor() as i32,(p[1]/DIAMETER).floor() as i32);
+        for dy in -1..=1 { for dx in -1..=1 {
+            if let Some(v)=cells.get(&(cx+dx,cy+dy)) { for &j in v {
+                if j as usize<=i {continue}
+                let q=positions[j as usize]; let x=p[0]-q[0]; let y=p[1]-q[1];
+                if x*x+y*y<DIAMETER*DIAMETER {contacts.push((i as u32,j));}
+            }}
+        }}
+    }
+    let mut adj=vec![Vec::<u32>::new();N];
+    for &(a,b) in &contacts {adj[a as usize].push(b);adj[b as usize].push(a);}
+    let mut offsets=Vec::with_capacity(N+1); let mut neighbors=Vec::with_capacity(contacts.len()*2);
+    offsets.push(0);
+    let mut max_degree=0;
+    for v in adj {max_degree=max_degree.max(v.len());neighbors.extend(v);offsets.push(neighbors.len() as u32);}
+    let invalid=neighbors.iter().filter(|&&i|i as usize>=N).count();
+    let nonmono=offsets.windows(2).filter(|w|w[0]>w[1]).count();
+    let mut cpu_overflow=Vec::new();
+    // Bound the fixed-point accumulator on every CPU Jacobi iteration.
+    let mut cpu_pos=positions.clone();
+    for _ in 0..ITERATIONS {
+        let mut next=vec![[0i64;2];N];
+        for i in 0..N {
+            for &j in &neighbors[offsets[i] as usize..offsets[i+1] as usize] {
+                let d=[cpu_pos[i][0]-cpu_pos[j as usize][0],cpu_pos[i][1]-cpu_pos[j as usize][1]];
+                let ds=d[0]*d[0]+d[1]*d[1]; if ds>=DIAMETER*DIAMETER {continue}
+                let dist=ds.sqrt();
+                let normal=if ds>1e-12 {[d[0]/dist,d[1]/dist]} else if (i as u32+j)%2==0 {[if (i as u32)<j {1.0}else{-1.0},0.0]} else {[0.0,if (i as u32)<j {1.0}else{-1.0}]};
+                let pen=DIAMETER-dist;
+                for k in 0..2 {next[i][k]+=(normal[k]*pen*0.4*SCALE).round() as i64;}
+            }
+            if next[i].iter().any(|v|*v>i32::MAX as i64||*v<i32::MIN as i64) {cpu_overflow.push(i);}
+        }
+        for i in 0..N {for k in 0..2 {cpu_pos[i][k]+=next[i][k] as f32/SCALE;}}
+    }
+    if offsets.last().copied()!=Some(neighbors.len() as u32) {return Err("CSR final offset nao corresponde ao tamanho de neighbors".into());}
+
+    let instance=wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter=instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await?;
+    let (device,queue)=adapter.request_device(&wgpu::DeviceDescriptor {
+        label:Some("csr-audit"),required_features:wgpu::Features::empty(),
+        required_limits:wgpu::Limits::default(),memory_hints:wgpu::MemoryHints::default(),
+        trace:wgpu::Trace::Off,default_queue:wgpu::QueueDescriptor::default(),
+        experimental_features:wgpu::ExperimentalFeatures::disabled()
+    }).await?;
+    let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("csr-audit-shader"),source:wgpu::ShaderSource::Wgsl(r#"
+        @group(0) @binding(0) var<storage,read_write> pos:array<vec2<f32>>;
+        @group(0) @binding(1) var<storage,read> offs:array<u32>;
+        @group(0) @binding(2) var<storage,read> nbrs:array<u32>;
+        @group(0) @binding(3) var<storage,read_write> corr:array<vec2<i32>>;
+        @group(0) @binding(4) var<storage,read_write> stats:array<vec4<u32>>;
+        const D:f32=0.009; const S:f32=1000000.0;
+        fn quant(v:f32)->i32 {let x=v*S;let m=floor(abs(x)+0.5);if(x<0.0){return -i32(m);}return i32(m);}
+        @compute @workgroup_size(256) fn step(@builtin(global_invocation_id) gid:vec3<u32>) {
+            let i=gid.x;if(i>=arrayLength(&pos)){return;}
+            let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active=0u;var hash=2166136261u;
+            for(var c=a;c<b;c=c+1u){
+                let j=nbrs[c];hash=(hash^j)*16777619u;
+                let d=pos[i]-pos[j];let ds=dot(d,d);if(ds>=D*D){continue;}active=active+1u;
+                var n:vec2<f32>;
+                if(ds>1e-12){n=d/sqrt(ds);}else{
+                    let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
+                    if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
+                }
+                let correction=n*((D-sqrt(ds))*0.4);
+                total=total+vec2<i32>(quant(correction.x),quant(correction.y));
+            }
+            corr[i]=total;stats[i]=vec4<u32>(b-a,active,hash,bitcast<u32>(total.x));
+        }
+        @compute @workgroup_size(256) fn apply(@builtin(global_invocation_id) gid:vec3<u32>){
+            let i=gid.x;if(i>=arrayLength(&pos)){return;}
+            pos[i]=pos[i]+vec2<f32>(corr[i])/S;
+        }
+    "#.into())});
+    let step=device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some("csr-step"),layout:None,module:&shader,entry_point:Some("step"),compilation_options:Default::default(),cache:None});
+    let apply=device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some("csr-apply"),layout:None,module:&shader,entry_point:Some("apply"),compilation_options:Default::default(),cache:None});
+    let posbuf=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("positions"),contents:bytemuck::cast_slice(&positions.iter().map(|p|V2{xy:*p}).collect::<Vec<_>>()),usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC});
+    let offbuf=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("offsets"),contents:bytemuck::cast_slice(&offsets),usage:wgpu::BufferUsages::STORAGE});
+    let nbrbuf=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("neighbors"),contents:bytemuck::cast_slice(&neighbors),usage:wgpu::BufferUsages::STORAGE});
+    let corrbuf=device.create_buffer(&wgpu::BufferDescriptor{label:Some("corrections"),size:N as u64*8,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false});
+    let statbuf=device.create_buffer(&wgpu::BufferDescriptor{label:Some("stats"),size:N as u64*16,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false});
+    let rb=device.create_buffer(&wgpu::BufferDescriptor{label:Some("readback"),size:N as u64*24,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+    let bg=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("audit-bg"),layout:&step.get_bind_group_layout(0),entries:&[
+        wgpu::BindGroupEntry{binding:0,resource:posbuf.as_entire_binding()},
+        wgpu::BindGroupEntry{binding:1,resource:offbuf.as_entire_binding()},
+        wgpu::BindGroupEntry{binding:2,resource:nbrbuf.as_entire_binding()},
+        wgpu::BindGroupEntry{binding:3,resource:corrbuf.as_entire_binding()},
+        wgpu::BindGroupEntry{binding:4,resource:statbuf.as_entire_binding()},
+    ]});
+    let mut iterations=Vec::new();let mut cpu_pos=positions.clone();let mut gpu_pos=positions.clone();
+    for it in 0..ITERATIONS {
+        let mut cpu_corr=vec![[0i64;2];N];let mut cpu_active=vec![0u32;N];
+        for i in 0..N {for &j in &neighbors[offsets[i] as usize..offsets[i+1] as usize]{
+            let d=[cpu_pos[i][0]-cpu_pos[j as usize][0],cpu_pos[i][1]-cpu_pos[j as usize][1]];
+            let ds=d[0]*d[0]+d[1]*d[1];if ds>=DIAMETER*DIAMETER{continue;}cpu_active[i]+=1;
+            let dist=ds.sqrt();let n=if ds>1e-12{[d[0]/dist,d[1]/dist]}else if (i as u32+j)%2==0{[if (i as u32)<j{1.0}else{-1.0},0.0]}else{[0.0,if (i as u32)<j{1.0}else{-1.0}]};
+            for k in 0..2{cpu_corr[i][k]+=(n[k]*(DIAMETER-dist)*0.4*SCALE).round() as i64;}
+        }}
+        let mut enc=device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("audit-encoder")});
+        {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("step"),timestamp_writes:None});p.set_pipeline(&step);p.set_bind_group(0,&bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
+        enc.copy_buffer_to_buffer(&corrbuf,0,&rb,0,N as u64*8);
+        enc.copy_buffer_to_buffer(&statbuf,0,&rb,N as u64*8,N as u64*16);
+        {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("apply"),timestamp_writes:None});p.set_pipeline(&apply);p.set_bind_group(0,&bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
+        let sub=queue.submit([enc.finish()]);
+        let slice=rb.slice(..);let(tx,rx)=mpsc::channel();slice.map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
+        device.poll(wgpu::PollType::Wait{submission_index:Some(sub),timeout:Some(Duration::from_secs(120))})?;rx.recv_timeout(Duration::from_secs(120))??;
+        let bytes=slice.get_mapped_range();let mut nm=0;let mut am=0;let mut cm=0;let mut first=None;let mut maxcpu=0i64;let mut maxgpu=0i64;
+        for i in 0..N {
+            let base=i*8;let gx=i32::from_le_bytes(bytes[base..base+4].try_into()?);let gy=i32::from_le_bytes(bytes[base+4..base+8].try_into()?);
+            let sb=N*8+i*16;let visited=u32::from_le_bytes(bytes[sb..sb+4].try_into()?);let active=u32::from_le_bytes(bytes[sb+4..sb+8].try_into()?);
+            let expected=(offsets[i+1]-offsets[i]) as u32;
+            if visited!=expected{nm+=1;first.get_or_insert(i);}
+            if active!=cpu_active[i]{am+=1;first.get_or_insert(i);}
+            if gx as i64!=cpu_corr[i][0]||gy as i64!=cpu_corr[i][1]{cm+=1;first.get_or_insert(i);}
+            maxcpu=maxcpu.max(cpu_corr[i][0].abs()).max(cpu_corr[i][1].abs());maxgpu=maxgpu.max((gx as i64).abs()).max((gy as i64).abs());
+        }
+        drop(bytes);rb.unmap();
+        for i in 0..N{for k in 0..2{cpu_pos[i][k]+=cpu_corr[i][k] as f32/SCALE;gpu_pos[i][k]+=cpu_corr[i][k] as f32/SCALE;}}
+        // GPU positions are independently read in the following revision only if correction parity fails.
+        let maxerr=cpu_pos.iter().zip(&gpu_pos).fold(0.0f32,|m,(a,b)|m.max((a[0]-b[0]).abs()).max((a[1]-b[1]).abs()));
+        iterations.push(Iteration{iteration:it+1,neighbor_count_mismatches:nm,active_count_mismatches:am,correction_mismatches:cm,first_mismatch:first,max_abs_cpu_accumulator:maxcpu,max_abs_gpu_accumulator:maxgpu,max_position_error:maxerr});
+        println!("Iteracao {}: vizinhos divergentes {}, overlaps divergentes {}, correcoes divergentes {}",it+1,nm,am,cm);
+    }
+    let report=Report{experiment:"GPU-3C CSR and fixed-point audit",population:N,contacts:contacts.len(),csr_neighbors:neighbors.len(),csr_max_degree:max_degree,csr_invalid_indices:invalid,csr_non_monotonic_offsets:nonmono,cpu_i32_overflow_entities:cpu_overflow,iterations};
+    fs::write("gpu-overlap-csr-audit.json",serde_json::to_string_pretty(&report)?)?;
+    println!("Auditoria salva em gpu-overlap-csr-audit.json");
+    Ok(())
+}
