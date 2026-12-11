@@ -703,8 +703,8 @@ fn solve_jacobi_cpu_per_agent_trace(
                     normal[0] * penetration * 0.5 * RELAXATION,
                     normal[1] * penetration * 0.5 * RELAXATION,
                 ];
-                total[0] += (correction[0] * FIXED_POINT_SCALE).round() as i64;
-                total[1] += (correction[1] * FIXED_POINT_SCALE).round() as i64;
+                total[0] += quantize_fixed(correction[0]);
+                total[1] += quantize_fixed(correction[1]);
             }
             corrections[index] = total;
         }
@@ -1009,8 +1009,8 @@ fn solve_jacobi_cpu_per_agent(
                     normal[0] * penetration * 0.5 * RELAXATION,
                     normal[1] * penetration * 0.5 * RELAXATION,
                 ];
-                total[0] += (correction[0] * FIXED_POINT_SCALE).round() as i64;
-                total[1] += (correction[1] * FIXED_POINT_SCALE).round() as i64;
+                total[0] += quantize_fixed(correction[0]);
+                total[1] += quantize_fixed(correction[1]);
             }
             corrections[index] = total;
         }
