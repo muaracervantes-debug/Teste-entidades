@@ -321,8 +321,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 &neighbor_indices,
             );
             let cpu_elapsed = cpu_start.elapsed().as_nanos();
-            let pair_vs_agent_error =
-                max_position_error(&pair_cpu_positions, &cpu_positions);
+            let pair_vs_agent_error = max_position_error(&pair_cpu_positions, &cpu_positions);
 
             let gpu_start = Instant::now();
             queue.write_buffer(
@@ -404,11 +403,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
 
         let pair_cpu_final = solve_jacobi_cpu(&cpu_positions_buffer, &cpu_contacts);
-        let cpu_final = solve_jacobi_cpu_per_agent(
-            &cpu_positions_buffer,
-            &neighbor_offsets,
-            &neighbor_indices,
-        );
+        let cpu_final =
+            solve_jacobi_cpu_per_agent(&cpu_positions_buffer, &neighbor_offsets, &neighbor_indices);
         let pair_vs_agent_error = max_position_error(&pair_cpu_final, &cpu_final);
         let cpu_unresolved = count_overlaps(&cpu_final, &cpu_contacts);
         let gpu_unresolved = count_overlaps(&final_gpu_positions, &cpu_contacts);
@@ -576,8 +572,8 @@ fn solve_jacobi_cpu_per_agent(
     for _ in 0..ITERATIONS {
         for index in 0..positions.len() {
             let mut total = [0i64; 2];
-            for &other in &neighbors
-                [neighbor_offsets[index] as usize..neighbor_offsets[index + 1] as usize]
+            for &other in
+                &neighbors[neighbor_offsets[index] as usize..neighbor_offsets[index + 1] as usize]
             {
                 let delta = [
                     positions[index][0] - positions[other as usize][0],
