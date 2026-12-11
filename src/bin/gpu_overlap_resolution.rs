@@ -147,7 +147,11 @@ fn quantize_fixed(value: f32) -> i64 {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() { -magnitude } else { magnitude }
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 fn main() {
