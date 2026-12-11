@@ -218,7 +218,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     "#.into())});
     let compilation_info = shader.get_compilation_info().await;
     for message in &compilation_info.messages {
-        eprintln!("WGSL {:?}: {} (local: {:?})", message.message_type, message.message, message.location);
+        eprintln!(
+            "WGSL {:?}: {} (local: {:?})",
+            message.message_type, message.message, message.location
+        );
     }
     if let Some(error) = device.pop_error_scope().await {
         return Err(format!("Falha de validação do shader WGSL: {error}").into());
