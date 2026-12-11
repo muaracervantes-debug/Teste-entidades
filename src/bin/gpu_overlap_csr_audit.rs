@@ -5,6 +5,20 @@ use wgpu::util::DeviceExt;
 const N: usize = 100_000;
 const DIAMETER: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
+const QUANTIZATION_TIE_EPSILON: f32 = 0.001;
+
+fn quantize_fixed(value: f32) -> i64 {
+    let scaled = (value * SCALE).abs();
+    let lower = scaled.floor();
+    let fraction = scaled - lower;
+    let rounded = if (fraction - 0.5).abs() <= QUANTIZATION_TIE_EPSILON {
+        lower
+    } else {
+        (scaled + 0.5).floor()
+    };
+    let magnitude = rounded as i64;
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
 const ITERATIONS: usize = 8;
 const WG: u32 = 256;
 const CONTACT_DEBUG_STRIDE: u64 = 48;
@@ -153,7 +167,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 };
                 let pen = DIAMETER - dist;
                 for k in 0..2 {
-                    next[i][k] += (normal[k] * pen * 0.4 * SCALE).round() as i64;
+                    next[i][k] += quantize_fixed(normal[k] * pen * 0.5 * 0.8);
                 }
             }
             if next[i]
@@ -198,7 +212,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32>, scaled:vec2<f32>, rounded_magnitude:vec2<f32> };
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
         const D:f32=0.009; const S:f32=1000000.0;
-        fn quant(v:f32)->i32 {let x=v*S;let m=floor(abs(x)+0.5);if(x<0.0){return -i32(m);}return i32(m);}
+        fn quant(v:f32)->i32 {let x=v*S;let magnitude=abs(x);let lower=floor(magnitude);let fraction=magnitude-lower;let m=select(floor(magnitude+0.5),lower,abs(fraction-0.5)<=0.001);if(x<0.0){return -i32(m);}return i32(m);}
         @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
             let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
@@ -210,7 +224,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
                         if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
                     }
-                    correction=n*((D-sqrt(ds))*0.5*0.8);scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
+                    correction=(n*(D-sqrt(ds)))*0.5*0.8;scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
                 }
                 if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);}
             }
@@ -358,7 +372,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     [0.0, if (i as u32) < j { 1.0 } else { -1.0 }]
                 };
                 for k in 0..2 {
-                    cpu_corr[i][k] += (n[k] * (DIAMETER - dist) * 0.4 * SCALE).round() as i64;
+                    cpu_corr[i][k] += quantize_fixed(n[k] * (DIAMETER - dist) * 0.5 * 0.8);
                 }
             }
         }
@@ -447,7 +461,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         (scaled[0].abs() + 0.5).floor(),
                         (scaled[1].abs() + 0.5).floor(),
                     ];
-                    quantized = [scaled[0].round() as i32, scaled[1].round() as i32];
+                    quantized = [quantize_fixed(correction[0]) as i32, quantize_fixed(correction[1]) as i32];
                 }
                 let base = N * 24 + local * CONTACT_DEBUG_STRIDE as usize;
                 let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
