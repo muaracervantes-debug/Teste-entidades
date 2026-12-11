@@ -21,6 +21,7 @@ const MAX_CANDIDATES_PER_AGENT: usize = 72;
 const RADIUS: f32 = 0.0045;
 const RELAXATION: f32 = 0.8;
 const FIXED_POINT_SCALE: f32 = 1_000_000.0;
+const QUANTIZATION_TIE_EPSILON: f32 = 0.001;
 const POSITION_TOLERANCE: f32 = 0.00002;
 
 #[derive(Clone, Copy)]
@@ -136,6 +137,19 @@ struct PopulationResult {
     gpu_median_ns: u128,
 }
 
+fn quantize_fixed(value: f32) -> i64 {
+    let scaled = (value * FIXED_POINT_SCALE).abs();
+    let lower = scaled.floor();
+    let fraction = scaled - lower;
+    let rounded = if (fraction - 0.5).abs() <= QUANTIZATION_TIE_EPSILON {
+        lower
+    } else {
+        (scaled + 0.5).floor()
+    };
+    let magnitude = rounded as i64;
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
+
 fn main() {
     if let Err(error) = pollster::block_on(run()) {
         eprintln!("GPU-3C overlap resolution falhou: {error}");
@@ -193,7 +207,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
                 fn quantize(value: f32) -> i32 {
                     let scaled = value * SCALE;
-                    let magnitude = floor(abs(scaled) + 0.5);
+                    let magnitude_value = abs(scaled);
+                    let lower = floor(magnitude_value);
+                    let fraction = magnitude_value - lower;
+                    let magnitude = select(
+                        floor(magnitude_value + 0.5),
+                        lower,
+                        abs(fraction - 0.5) <= 0.001
+                    );
                     if (scaled < 0.0) {
                         return -i32(magnitude);
                     }
@@ -233,7 +254,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         }
 
                         let penetration = DIAMETER - sqrt(distance_squared);
-                        let correction = normal * (penetration * 0.5 * RELAXATION);
+                        let correction = (normal * penetration) * 0.5 * RELAXATION;
                         total = total + vec2<i32>(
                             quantize(correction.x),
                             quantize(correction.y)
@@ -629,8 +650,8 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
                 normal[0] * penetration * 0.5 * RELAXATION,
                 normal[1] * penetration * 0.5 * RELAXATION,
             ];
-            let qx = (correction[0] * FIXED_POINT_SCALE).round() as i64;
-            let qy = (correction[1] * FIXED_POINT_SCALE).round() as i64;
+            let qx = quantize_fixed(correction[0]);
+            let qy = quantize_fixed(correction[1]);
             corrections[a as usize][0] += qx;
             corrections[a as usize][1] += qy;
             corrections[b as usize][0] -= qx;
