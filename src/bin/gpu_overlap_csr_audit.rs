@@ -162,8 +162,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("apply"),timestamp_writes:None});p.set_pipeline(&apply);p.set_bind_group(0,&apply_bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
         let sub=queue.submit([enc.finish()]);
         let slice=rb.slice(..);let(tx,rx)=mpsc::channel();slice.map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
-        device.poll(wgpu::PollType::Wait{submission_index:Some(sub),timeout:Some(Duration::from_secs(120))})?;rx.recv_timeout(Duration::from_secs(120))??;
-        let bytes=slice.get_mapped_range();let mut nm=0;let mut am=0;let mut hm=0;let mut cm=0;let mut first=None;let mut maxcpu=0i64;let mut maxgpu=0i64;
+        device.poll(wgpu::PollType::Wait{submission_index:sub,timeout:Some(Duration::from_secs(120))})?;rx.recv_timeout(Duration::from_secs(120))??;
+        let bytes=slice.get_mapped_range()?;let mut nm=0;let mut am=0;let mut hm=0;let mut cm=0;let mut first=None;let mut maxcpu=0i64;let mut maxgpu=0i64;
         for i in 0..N {
             let base=i*8;let gx=i32::from_le_bytes(bytes[base..base+4].try_into()?);let gy=i32::from_le_bytes(bytes[base+4..base+8].try_into()?);
             let sb=N*8+i*16;let visited=u32::from_le_bytes(bytes[sb..sb+4].try_into()?);let active=u32::from_le_bytes(bytes[sb+4..sb+8].try_into()?);
