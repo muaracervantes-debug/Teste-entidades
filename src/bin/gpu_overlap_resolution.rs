@@ -824,7 +824,7 @@ fn run_gpu_diagnostic(
         let submission = queue.submit([encoder.finish()]);
 
         let correction_bytes = {
-            let mapped = map_readback(device, &correction_readback, Some(submission))?;
+            let mapped = map_readback(device, &correction_readback, submission)?;
             let bytes = mapped.to_vec();
             drop(mapped);
             correction_readback.unmap();
