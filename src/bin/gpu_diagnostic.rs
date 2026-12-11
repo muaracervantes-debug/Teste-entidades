@@ -91,16 +91,16 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     r["timings"]["request_device_ms"] = json!(t.elapsed().as_secs_f64()*1000.0);
 
     let t = Instant::now();
-    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let shader_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("gpu-diagnostic-shader"), source: wgpu::ShaderSource::Wgsl(SHADER.into())
     });
     let info = shader.get_compilation_info().await;
-    let shader_error = device.pop_error_scope().await.map(|e| e.to_string());
+    let shader_error = shader_scope.pop().await.map(|e| e.to_string());
     let messages: Vec<Value> = info.messages.iter().map(|m| json!({
         "type": format!("{:?}", m.message_type), "message": m.message,
-        "line": m.location.line_number, "column": m.location.line_position,
-        "offset": m.location.offset, "length": m.location.length
+        "line": m.location.as_ref().map(|loc| loc.line_number), "column": m.location.as_ref().map(|loc| loc.line_position),
+        "offset": m.location.as_ref().map(|loc| loc.offset), "length": m.location.as_ref().map(|loc| loc.length)
     })).collect();
     let has_compile_error = info.messages.iter().any(|m| matches!(m.message_type, wgpu::CompilationMessageType::Error));
     r["shader_audit"] = json!({"messages":messages, "validation_error":shader_error,
@@ -112,12 +112,12 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     }
 
     let t = Instant::now();
-    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let pipeline_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("gpu-diagnostic-pipeline"), layout: None, module: &shader,
         entry_point: Some("main"), compilation_options: Default::default(), cache: None,
     });
-    let pipeline_error = device.pop_error_scope().await.map(|e| e.to_string());
+    let pipeline_error = pipeline_scope.pop().await.map(|e| e.to_string());
     r["shader_audit"]["pipeline_validation_error"] = json!(pipeline_error);
     r["timings"]["pipeline_creation_ms"] = json!(t.elapsed().as_secs_f64()*1000.0);
     save(path, r);
@@ -133,13 +133,13 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
             buffers.push(json!({"size_bytes":size,"status":"skipped_limit","max_allowed_bytes":max_buffer}));
             continue;
         }
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let buffer_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let b = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu-diagnostic-buffer-probe"), size,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let err = device.pop_error_scope().await.map(|e| e.to_string());
+        let err = buffer_scope.pop().await.map(|e| e.to_string());
         buffers.push(json!({"size_bytes":size,"status":if err.is_some() {"failed"} else {"created"},"validation_error":err}));
         drop(b);
         r["buffer_audit"] = json!(buffers);
@@ -164,7 +164,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         label: Some("gpu-diagnostic-bind-group"), layout: &pipeline.get_bind_group_layout(0),
         entries: &[wgpu::BindGroupEntry { binding:0, resource:storage.as_entire_binding() }],
     });
-    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let dispatch_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {label:Some("gpu-diagnostic-encoder")});
     {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {label:Some("gpu-diagnostic-pass"),timestamp_writes:None});
@@ -172,7 +172,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     }
     encoder.copy_buffer_to_buffer(&storage,0,&readback,0,N as u64*4);
     let submission = queue.submit([encoder.finish()]);
-    let validation_error = device.pop_error_scope().await.map(|e|e.to_string());
+    let validation_error = dispatch_scope.pop().await.map(|e|e.to_string());
     let slice = readback.slice(..);
     let (tx,rx) = mpsc::channel();
     slice.map_async(wgpu::MapMode::Read,move |v|{let _=tx.send(v);});
@@ -181,14 +181,21 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         .and_then(|v|v.map_err(|e|e.to_string()));
     let mut mismatches=0_u32; let mut first=None; let mut checksum=0_u64;
     if poll_error.is_none() && map_result.is_ok() {
-        let mapped=slice.get_mapped_range();
-        for (i,c) in mapped.chunks_exact(4).enumerate() {
-            let got=u32::from_le_bytes(c.try_into().unwrap());
-            let expected=input[i]^0xA5A5A5A5;
-            checksum=checksum.wrapping_add(got as u64);
-            if got!=expected {mismatches+=1;if first.is_none(){first=Some(json!({"index":i,"expected":expected,"actual":got}));}}
+        match slice.get_mapped_range() {
+            Ok(mapped) => {
+                for (i,c) in mapped.chunks_exact(4).enumerate() {
+                    let got=u32::from_le_bytes(c.try_into().unwrap());
+                    let expected=input[i]^0xA5A5A5A5;
+                    checksum=checksum.wrapping_add(got as u64);
+                    if got!=expected {mismatches+=1;if first.is_none(){first=Some(json!({"index":i,"expected":expected,"actual":got}));}}
+                }
+                drop(mapped);
+                readback.unmap();
+            }
+            Err(e) => {
+                r["dispatch_audit"]["map_range_error"] = json!(e.to_string());
+            }
         }
-        drop(mapped); readback.unmap();
     }
     let map_error = map_result.err();
     let passed = validation_error.is_none() && poll_error.is_none() && map_error.is_none() && mismatches==0;
