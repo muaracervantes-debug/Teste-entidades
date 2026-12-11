@@ -426,7 +426,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         enc.copy_buffer_to_buffer(&corrbuf, 0, &rb, 0, N as u64 * 8);
         enc.copy_buffer_to_buffer(&statbuf, 0, &rb, N as u64 * 8, N as u64 * 16);
-        enc.copy_buffer_to_buffer(&posbuf, 0, &rb, N as u64 * 24, N as u64 * 8);
         if it == 0 {
             enc.copy_buffer_to_buffer(
                 &contact_debug_buffer,
@@ -445,6 +444,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             p.set_bind_group(0, &apply_bg, &[]);
             p.dispatch_workgroups((N as u32).div_ceil(WG), 1, 1);
         }
+        enc.copy_buffer_to_buffer(&posbuf, 0, &rb, N as u64 * 24, N as u64 * 8);
         let sub = queue.submit([enc.finish()]);
         let slice = rb.slice(..);
         let (tx, rx) = mpsc::channel();
