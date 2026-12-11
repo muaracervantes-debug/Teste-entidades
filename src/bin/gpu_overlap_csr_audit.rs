@@ -38,11 +38,14 @@ struct Report {
     csr_non_monotonic_offsets: usize,
     cpu_i32_overflow_entities: Vec<usize>,
     iterations: Vec<Iteration>,
-    first_agent_contact_diagnostics: Vec<ContactDiagnostic>,
+    first_divergent_contacts: Vec<ContactDiagnostic>,
 }
 #[derive(Serialize)]
 struct ContactDiagnostic {
+    agent: usize,
+    csr_index: usize,
     neighbor: u32,
+    mismatch: bool,
     cpu_overlap: bool,
     gpu_overlap: bool,
     cpu_distance_squared: f32,
@@ -230,7 +233,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                     correction=(n*(D-sqrt(ds)))*0.5*0.8;scaled=correction*S;q=vec2<i32>(quant(correction.x),quant(correction.y));rounded_magnitude=vec2<f32>(abs(q));total=total+q;
                 }
-                if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);}
+                contact_debug[c]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);
             }
             corr[i]=total;stats[i]=vec4<u32>(b-a,active_count,hash,bitcast<u32>(total.x));
         }
@@ -296,13 +299,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let contact_debug_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("first-agent-contact-debug"),
-        size: max_degree.max(1) as u64 * 48,
+        size: neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     let rb = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
-        size: N as u64 * 24 + max_degree.max(1) as u64 * 48,
+        size: N as u64 * 24 + neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -351,7 +354,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ],
     });
     let mut iterations = Vec::new();
-    let mut first_agent_contact_diagnostics = Vec::new();
+    let mut first_divergent_contacts = Vec::new();
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
         let mut cpu_corr = vec![[0i64; 2]; N];
@@ -400,7 +403,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 0,
                 &rb,
                 N as u64 * 24,
-                max_degree.max(1) as u64 * CONTACT_DEBUG_STRIDE,
+                neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
             );
         }
         {
@@ -432,82 +435,101 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut maxcpu = 0i64;
         let mut maxgpu = 0i64;
         if it == 0 {
-            for (local, &neighbor) in neighbors[offsets[180] as usize..offsets[181] as usize]
-                .iter()
-                .enumerate()
-            {
-                let d = [
-                    cpu_pos[180][0] - cpu_pos[neighbor as usize][0],
-                    cpu_pos[180][1] - cpu_pos[neighbor as usize][1],
-                ];
-                let ds = d[0] * d[0] + d[1] * d[1];
-                let mut normal = [0.0, 0.0];
-                let mut correction = [0.0, 0.0];
-                let mut scaled = [0.0f32; 2];
-                let mut rounded_magnitude = [0.0f32; 2];
-                let mut quantized = [0i32; 2];
-                if ds < DIAMETER * DIAMETER {
-                    let dist = ds.sqrt();
-                    normal = if ds > 1e-12 {
-                        [d[0] / dist, d[1] / dist]
-                    } else if (180u32 + neighbor) % 2 == 0 {
-                        [if 180u32 < neighbor { 1.0 } else { -1.0 }, 0.0]
-                    } else {
-                        [0.0, if 180u32 < neighbor { 1.0 } else { -1.0 }]
-                    };
-                    correction = [
-                        normal[0] * (DIAMETER - dist) * 0.5 * 0.8,
-                        normal[1] * (DIAMETER - dist) * 0.5 * 0.8,
+            let mut mismatch_count = 0usize;
+            for agent in 0..N {
+                for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
+                    let neighbor = neighbors[csr_index];
+                    let d = [
+                        cpu_pos[agent][0] - cpu_pos[neighbor as usize][0],
+                        cpu_pos[agent][1] - cpu_pos[neighbor as usize][1],
                     ];
-                    // Preserve the exact left-to-right operation order used by the CPU solver.
-                    scaled = [correction[0] * SCALE, correction[1] * SCALE];
-                    quantized = [
-                        quantize_fixed(correction[0]) as i32,
-                        quantize_fixed(correction[1]) as i32,
+                    let ds = d[0] * d[0] + d[1] * d[1];
+                    let mut normal = [0.0f32; 2];
+                    let mut correction = [0.0f32; 2];
+                    let mut scaled = [0.0f32; 2];
+                    let mut quantized = [0i32; 2];
+                    if ds < DIAMETER * DIAMETER {
+                        let dist = ds.sqrt();
+                        normal = if ds > 1e-12 {
+                            [d[0] / dist, d[1] / dist]
+                        } else if (agent as u32 + neighbor) % 2 == 0 {
+                            [if (agent as u32) < neighbor { 1.0 } else { -1.0 }, 0.0]
+                        } else {
+                            [0.0, if (agent as u32) < neighbor { 1.0 } else { -1.0 }]
+                        };
+                        correction = [
+                            normal[0] * (DIAMETER - dist) * 0.5 * 0.8,
+                            normal[1] * (DIAMETER - dist) * 0.5 * 0.8,
+                        ];
+                        scaled = [correction[0] * SCALE, correction[1] * SCALE];
+                        quantized = [
+                            quantize_fixed(correction[0]) as i32,
+                            quantize_fixed(correction[1]) as i32,
+                        ];
+                    }
+                    let base = N * 24 + csr_index * CONTACT_DEBUG_STRIDE as usize;
+                    let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
+                    let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
+                    let gpu_normal = [
+                        f32::from_le_bytes(bytes[base + 8..base + 12].try_into()?),
+                        f32::from_le_bytes(bytes[base + 12..base + 16].try_into()?),
                     ];
-                    rounded_magnitude = [quantized[0].abs() as f32, quantized[1].abs() as f32];
+                    let gpu_correction = [
+                        f32::from_le_bytes(bytes[base + 16..base + 20].try_into()?),
+                        f32::from_le_bytes(bytes[base + 20..base + 24].try_into()?),
+                    ];
+                    let gpu_quantized = [
+                        i32::from_le_bytes(bytes[base + 24..base + 28].try_into()?),
+                        i32::from_le_bytes(bytes[base + 28..base + 32].try_into()?),
+                    ];
+                    let gpu_scaled = [
+                        f32::from_le_bytes(bytes[base + 32..base + 36].try_into()?),
+                        f32::from_le_bytes(bytes[base + 36..base + 40].try_into()?),
+                    ];
+                    let gpu_rounded_magnitude = [
+                        f32::from_le_bytes(bytes[base + 40..base + 44].try_into()?),
+                        f32::from_le_bytes(bytes[base + 44..base + 48].try_into()?),
+                    ];
+                    let mismatch = (ds < DIAMETER * DIAMETER) != gpu_active
+                        || ds.to_bits() != gpu_ds.to_bits()
+                        || normal[0].to_bits() != gpu_normal[0].to_bits()
+                        || normal[1].to_bits() != gpu_normal[1].to_bits()
+                        || correction[0].to_bits() != gpu_correction[0].to_bits()
+                        || correction[1].to_bits() != gpu_correction[1].to_bits()
+                        || scaled[0].to_bits() != gpu_scaled[0].to_bits()
+                        || scaled[1].to_bits() != gpu_scaled[1].to_bits()
+                        || quantized != gpu_quantized;
+                    if mismatch {
+                        mismatch_count += 1;
+                        if first_divergent_contacts.len() < 128 {
+                            first_divergent_contacts.push(ContactDiagnostic {
+                                agent,
+                                csr_index,
+                                neighbor,
+                                mismatch: true,
+                                cpu_overlap: ds < DIAMETER * DIAMETER,
+                                gpu_overlap: gpu_active,
+                                cpu_distance_squared: ds,
+                                gpu_distance_squared: gpu_ds,
+                                cpu_normal: normal,
+                                gpu_normal,
+                                cpu_correction: correction,
+                                gpu_correction,
+                                cpu_scaled: scaled,
+                                gpu_scaled,
+                                cpu_rounded_magnitude: [
+                                    quantized[0].abs() as f32,
+                                    quantized[1].abs() as f32,
+                                ],
+                                gpu_rounded_magnitude,
+                                cpu_quantized: quantized,
+                                gpu_quantized,
+                            });
+                        }
+                    }
                 }
-                let base = N * 24 + local * CONTACT_DEBUG_STRIDE as usize;
-                let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
-                let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
-                let gpu_normal = [
-                    f32::from_le_bytes(bytes[base + 8..base + 12].try_into()?),
-                    f32::from_le_bytes(bytes[base + 12..base + 16].try_into()?),
-                ];
-                let gpu_correction = [
-                    f32::from_le_bytes(bytes[base + 16..base + 20].try_into()?),
-                    f32::from_le_bytes(bytes[base + 20..base + 24].try_into()?),
-                ];
-                let gpu_quantized = [
-                    i32::from_le_bytes(bytes[base + 24..base + 28].try_into()?),
-                    i32::from_le_bytes(bytes[base + 28..base + 32].try_into()?),
-                ];
-                let gpu_scaled = [
-                    f32::from_le_bytes(bytes[base + 32..base + 36].try_into()?),
-                    f32::from_le_bytes(bytes[base + 36..base + 40].try_into()?),
-                ];
-                let gpu_rounded_magnitude = [
-                    f32::from_le_bytes(bytes[base + 40..base + 44].try_into()?),
-                    f32::from_le_bytes(bytes[base + 44..base + 48].try_into()?),
-                ];
-                first_agent_contact_diagnostics.push(ContactDiagnostic {
-                    neighbor,
-                    cpu_overlap: ds < DIAMETER * DIAMETER,
-                    gpu_overlap: gpu_active,
-                    cpu_distance_squared: ds,
-                    gpu_distance_squared: gpu_ds,
-                    cpu_normal: normal,
-                    gpu_normal,
-                    cpu_correction: correction,
-                    gpu_correction,
-                    cpu_scaled: scaled,
-                    gpu_scaled,
-                    cpu_rounded_magnitude: rounded_magnitude,
-                    gpu_rounded_magnitude,
-                    cpu_quantized: quantized,
-                    gpu_quantized,
-                });
             }
+            println!("Divergencias intermediarias por contato na iteracao 1: {mismatch_count}");
         }
         for i in 0..N {
             let base = i * 8;
@@ -577,7 +599,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         csr_non_monotonic_offsets: nonmono,
         cpu_i32_overflow_entities: cpu_overflow,
         iterations,
-        first_agent_contact_diagnostics,
+        first_divergent_contacts,
     };
     fs::write(
         "gpu-overlap-csr-audit.json",
