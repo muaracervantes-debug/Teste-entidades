@@ -7,6 +7,7 @@ const DIAMETER: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const ITERATIONS: usize = 8;
 const WG: u32 = 256;
+const CONTACT_DEBUG_STRIDE: u64 = 48;
 
 #[derive(Serialize)]
 struct Report {
@@ -209,7 +210,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
                         if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
                     }
-                    correction=n*((D-sqrt(ds))*0.4);scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
+                    correction=n*((D-sqrt(ds))*0.5*0.8);scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
                 }
                 if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);}
             }
@@ -381,7 +382,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 0,
                 &rb,
                 N as u64 * 24,
-                max_degree.max(1) as u64 * 32,
+                max_degree.max(1) as u64 * CONTACT_DEBUG_STRIDE,
             );
         }
         {
@@ -437,13 +438,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         [0.0, if 180u32 < neighbor { 1.0 } else { -1.0 }]
                     };
                     correction = [
-                        normal[0] * (DIAMETER - dist) * 0.4,
-                        normal[1] * (DIAMETER - dist) * 0.4,
+                        normal[0] * (DIAMETER - dist) * 0.5 * 0.8,
+                        normal[1] * (DIAMETER - dist) * 0.5 * 0.8,
                     ];
                     // Preserve the exact left-to-right operation order used by the CPU solver.
                     scaled = [
-                        normal[0] * (DIAMETER - dist) * 0.4 * SCALE,
-                        normal[1] * (DIAMETER - dist) * 0.4 * SCALE,
+                        correction[0] * SCALE,
+                        correction[1] * SCALE,
                     ];
                     rounded_magnitude = [
                         (scaled[0].abs() + 0.5).floor(),
@@ -451,7 +452,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     ];
                     quantized = [scaled[0].round() as i32, scaled[1].round() as i32];
                 }
-                let base = N * 24 + local * 32;
+                let base = N * 24 + local * CONTACT_DEBUG_STRIDE as usize;
                 let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
                 let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
                 let gpu_normal = [
