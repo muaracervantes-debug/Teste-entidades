@@ -190,7 +190,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         @group(0) @binding(2) var<storage,read> nbrs:array<u32>;
         @group(0) @binding(3) var<storage,read_write> corr:array<vec2<i32>>;
         @group(0) @binding(4) var<storage,read_write> stats:array<vec4<u32>>;
-        struct ContactDebug { distance_squared:f32, active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32> };
+        struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32> };
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
         const D:f32=0.009; const S:f32=1000000.0;
         fn quant(v:f32)->i32 {let x=v*S;let m=floor(abs(x)+0.5);if(x<0.0){return -i32(m);}return i32(m);}
