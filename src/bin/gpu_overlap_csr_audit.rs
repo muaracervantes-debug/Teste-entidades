@@ -5,6 +5,7 @@ use wgpu::util::DeviceExt;
 const N: usize = 100_000;
 const DIAMETER: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
+const INV_SCALE: f32 = 0.000001;
 const QUANTIZATION_TIE_EPSILON: f32 = 0.001;
 
 fn quantize_fixed(value: f32) -> i64 {
@@ -214,7 +215,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         for i in 0..N {
             for k in 0..2 {
-                cpu_pos[i][k] += next[i][k] as f32 / SCALE;
+                cpu_pos[i][k] += next[i][k] as f32 * INV_SCALE;
             }
         }
     }
@@ -246,7 +247,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         @group(0) @binding(4) var<storage,read_write> stats:array<vec4<u32>>;
         struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32>, scaled:vec2<f32>, rounded_magnitude:vec2<f32> };
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
-        const D:f32=0.009; const S:f32=1000000.0;
+        const D:f32=0.009; const S:f32=1000000.0; const INV_S:f32=0.000001;
         fn quant(v:f32)->i32 {let x=v*S;let magnitude=abs(x);let lower=floor(magnitude);let fraction=magnitude-lower;let m=select(floor(magnitude+0.5),lower,abs(fraction-0.5)<=0.001);if(x<0.0){return -i32(m);}return i32(m);}
         @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
@@ -267,7 +268,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         @compute @workgroup_size(256) fn apply(@builtin(global_invocation_id) gid:vec3<u32>){
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
-            pos[i]=pos[i]+vec2<f32>(corr[i])/S;
+            pos[i]=pos[i]+vec2<f32>(corr[i])*INV_S;
         }
     "#.into())});
     let compilation_info = shader.get_compilation_info().await;
@@ -606,8 +607,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
             ];
             let cpu_position = [
-                cpu_pos[i][0] + cpu_corr[i][0] as f32 / SCALE,
-                cpu_pos[i][1] + cpu_corr[i][1] as f32 / SCALE,
+                cpu_pos[i][0] + cpu_corr[i][0] as f32 * INV_SCALE,
+                cpu_pos[i][1] + cpu_corr[i][1] as f32 * INV_SCALE,
             ];
             let ulps = [
                 ulp_distance(cpu_position[0], gpu_position[0]),
