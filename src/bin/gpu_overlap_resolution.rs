@@ -21,6 +21,7 @@ const MAX_CANDIDATES_PER_AGENT: usize = 72;
 const RADIUS: f32 = 0.0045;
 const RELAXATION: f32 = 0.8;
 const FIXED_POINT_SCALE: f32 = 1_000_000.0;
+const FIXED_POINT_INV_SCALE: f32 = 0.000001;
 const QUANTIZATION_TIE_EPSILON: f32 = 0.001;
 const POSITION_TOLERANCE: f32 = 0.00002;
 
@@ -208,6 +209,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 const DIAMETER_SQUARED: f32 = DIAMETER * DIAMETER;
                 const RELAXATION: f32 = 0.8;
                 const SCALE: f32 = 1000000.0;
+                const INV_SCALE: f32 = 0.000001;
 
                 fn quantize(value: f32) -> i32 {
                     let scaled = value * SCALE;
@@ -277,7 +279,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 fn apply_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
                     let index = id.x;
                     if (index >= arrayLength(&apply_positions)) { return; }
-                    let correction = vec2<f32>(correction_values[index]) / SCALE;
+                    let correction = vec2<f32>(correction_values[index]) * INV_SCALE;
                     apply_positions[index] = apply_positions[index] + correction;
                 }
             "#
@@ -662,8 +664,8 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
             corrections[b as usize][1] -= qy;
         }
         for (position, correction) in positions.iter_mut().zip(&corrections) {
-            position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
-            position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
+            position[0] += correction[0] as f32 * FIXED_POINT_INV_SCALE;
+            position[1] += correction[1] as f32 * FIXED_POINT_INV_SCALE;
         }
     }
     positions
@@ -717,14 +719,14 @@ fn solve_jacobi_cpu_per_agent_trace(
             .iter()
             .map(|value| {
                 [
-                    value[0] as f32 / FIXED_POINT_SCALE,
-                    value[1] as f32 / FIXED_POINT_SCALE,
+                    value[0] as f32 * FIXED_POINT_INV_SCALE,
+                    value[1] as f32 * FIXED_POINT_INV_SCALE,
                 ]
             })
             .collect();
         for (position, correction) in positions.iter_mut().zip(&corrections) {
-            position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
-            position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
+            position[0] += correction[0] as f32 * FIXED_POINT_INV_SCALE;
+            position[1] += correction[1] as f32 * FIXED_POINT_INV_SCALE;
         }
         trace.push(JacobiTraceStep {
             positions: positions.clone(),
@@ -866,7 +868,7 @@ fn run_gpu_diagnostic(
         for chunk in correction_bytes.chunks_exact(8) {
             let x = i32::from_le_bytes(chunk[0..4].try_into()?);
             let y = i32::from_le_bytes(chunk[4..8].try_into()?);
-            corrections.push([x as f32 / FIXED_POINT_SCALE, y as f32 / FIXED_POINT_SCALE]);
+            corrections.push([x as f32 * FIXED_POINT_INV_SCALE, y as f32 * FIXED_POINT_INV_SCALE]);
         }
         let mut positions = Vec::with_capacity(population);
         for chunk in position_bytes.chunks_exact(8) {
@@ -1020,8 +1022,8 @@ fn solve_jacobi_cpu_per_agent(
         }
 
         for (position, correction) in positions.iter_mut().zip(&corrections) {
-            position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
-            position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
+            position[0] += correction[0] as f32 * FIXED_POINT_INV_SCALE;
+            position[1] += correction[1] as f32 * FIXED_POINT_INV_SCALE;
         }
     }
     positions
