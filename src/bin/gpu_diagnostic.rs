@@ -232,7 +232,6 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         "status":if passed {"passed"} else {"failed"}
     });
     r["timings"]["dispatch_and_readback_ms"] = json!(t.elapsed().as_secs_f64()*1000.0);
-    r["timings"]["total_ms"] = json!(total.elapsed().as_secs_f64()*1000.0);
     r["warnings"] = json!([
         "wgpu nao fornece memoria fisica livre/uso global de VRAM de forma portavel.",
         "A sonda valida um shader sintetico; nao compila automaticamente todos os shaders dos experimentos.",
