@@ -17,7 +17,11 @@ fn quantize_fixed(value: f32) -> i64 {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() { -magnitude } else { magnitude }
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 const ITERATIONS: usize = 8;
 const WG: u32 = 256;
@@ -457,7 +461,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     ];
                     // Preserve the exact left-to-right operation order used by the CPU solver.
                     scaled = [correction[0] * SCALE, correction[1] * SCALE];
-                    quantized = [quantize_fixed(correction[0]) as i32, quantize_fixed(correction[1]) as i32];
+                    quantized = [
+                        quantize_fixed(correction[0]) as i32,
+                        quantize_fixed(correction[1]) as i32,
+                    ];
                     rounded_magnitude = [quantized[0].abs() as f32, quantized[1].abs() as f32];
                 }
                 let base = N * 24 + local * CONTACT_DEBUG_STRIDE as usize;
