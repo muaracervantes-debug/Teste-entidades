@@ -224,7 +224,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
                         if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
                     }
-                    correction=(n*(D-sqrt(ds)))*0.5*0.8;scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
+                    correction=(n*(D-sqrt(ds)))*0.5*0.8;scaled=correction*S;q=vec2<i32>(quant(correction.x),quant(correction.y));rounded_magnitude=vec2<f32>(abs(q));total=total+q;
                 }
                 if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);}
             }
@@ -457,11 +457,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     ];
                     // Preserve the exact left-to-right operation order used by the CPU solver.
                     scaled = [correction[0] * SCALE, correction[1] * SCALE];
-                    rounded_magnitude = [
-                        (scaled[0].abs() + 0.5).floor(),
-                        (scaled[1].abs() + 0.5).floor(),
-                    ];
                     quantized = [quantize_fixed(correction[0]) as i32, quantize_fixed(correction[1]) as i32];
+                    rounded_magnitude = [quantized[0].abs() as f32, quantized[1].abs() as f32];
                 }
                 let base = N * 24 + local * CONTACT_DEBUG_STRIDE as usize;
                 let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
