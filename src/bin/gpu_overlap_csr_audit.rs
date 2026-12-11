@@ -176,12 +176,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         @group(0) @binding(4) var<storage,read_write> stats:array<vec4<u32>>;
         const D:f32=0.009; const S:f32=1000000.0;
         fn quant(v:f32)->i32 {let x=v*S;let m=floor(abs(x)+0.5);if(x<0.0){return -i32(m);}return i32(m);}
-        @compute @workgroup_size(256) fn step(@builtin(global_invocation_id) gid:vec3<u32>) {
+        @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
-            let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active=0u;var hash=2166136261u;
+            let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
             for(var c=a;c<b;c=c+1u){
                 let j=nbrs[c];hash=(hash^j)*16777619u;
-                let d=pos[i]-pos[j];let ds=dot(d,d);if(ds>=D*D){continue;}active=active+1u;
+                let d=pos[i]-pos[j];let ds=dot(d,d);if(ds>=D*D){continue;}active_count=active_count+1u;
                 var n:vec2<f32>;
                 if(ds>1e-12){n=d/sqrt(ds);}else{
                     let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
@@ -190,7 +190,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let correction=n*((D-sqrt(ds))*0.4);
                 total=total+vec2<i32>(quant(correction.x),quant(correction.y));
             }
-            corr[i]=total;stats[i]=vec4<u32>(b-a,active,hash,bitcast<u32>(total.x));
+            corr[i]=total;stats[i]=vec4<u32>(b-a,active_count,hash,bitcast<u32>(total.x));
         }
         @compute @workgroup_size(256) fn apply(@builtin(global_invocation_id) gid:vec3<u32>){
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
@@ -201,7 +201,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         label: Some("csr-step"),
         layout: None,
         module: &shader,
-        entry_point: Some("step"),
+        entry_point: Some("audit_csr_step"),
         compilation_options: Default::default(),
         cache: None,
     });
@@ -322,7 +322,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         });
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("step"),
+                label: Some("audit-csr-step"),
                 timestamp_writes: None,
             });
             p.set_pipeline(&step);
