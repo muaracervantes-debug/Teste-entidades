@@ -27,6 +27,15 @@ const ITERATIONS: usize = 8;
 const WG: u32 = 256;
 const CONTACT_DEBUG_STRIDE: u64 = 48;
 
+fn ordered_float_bits(value: f32) -> u32 {
+    let bits = value.to_bits();
+    if bits & 0x8000_0000 != 0 { !bits } else { bits | 0x8000_0000 }
+}
+
+fn ulp_distance(a: f32, b: f32) -> u32 {
+    ordered_float_bits(a).abs_diff(ordered_float_bits(b))
+}
+
 #[derive(Serialize)]
 struct Report {
     experiment: &'static str,
@@ -40,6 +49,15 @@ struct Report {
     iterations: Vec<Iteration>,
     first_iteration_contact_mismatches: usize,
     first_divergent_contacts: Vec<ContactDiagnostic>,
+}
+#[derive(Serialize)]
+struct PositionDiagnostic {
+    agent: usize,
+    cpu_position: [f32; 2],
+    gpu_position: [f32; 2],
+    cpu_bits: [u32; 2],
+    gpu_bits: [u32; 2],
+    ulp_distance: [u32; 2],
 }
 #[derive(Serialize)]
 struct ContactDiagnostic {
@@ -70,6 +88,11 @@ struct Iteration {
     neighbor_checksum_mismatches: usize,
     correction_mismatches: usize,
     first_mismatch: Option<usize>,
+    position_bit_mismatch_entities: usize,
+    position_component_mismatches: usize,
+    first_position_mismatch: Option<PositionDiagnostic>,
+    max_position_abs_error: f32,
+    max_position_ulp_distance: u32,
     max_abs_cpu_accumulator: i64,
     max_abs_gpu_accumulator: i64,
 }
@@ -306,7 +329,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let rb = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
-        size: N as u64 * 24 + neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
+        size: N as u64 * 32 + neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -399,12 +422,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         enc.copy_buffer_to_buffer(&corrbuf, 0, &rb, 0, N as u64 * 8);
         enc.copy_buffer_to_buffer(&statbuf, 0, &rb, N as u64 * 8, N as u64 * 16);
+        enc.copy_buffer_to_buffer(&posbuf, 0, &rb, N as u64 * 24, N as u64 * 8);
         if it == 0 {
             enc.copy_buffer_to_buffer(
                 &contact_debug_buffer,
                 0,
                 &rb,
-                N as u64 * 24,
+                N as u64 * 32,
                 neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
             );
         }
@@ -436,6 +460,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut first = None;
         let mut maxcpu = 0i64;
         let mut maxgpu = 0i64;
+        let mut position_bit_mismatch_entities = 0usize;
+        let mut position_component_mismatches = 0usize;
+        let mut first_position_mismatch = None;
+        let mut max_position_abs_error = 0.0f32;
+        let mut max_position_ulp_distance = 0u32;
         if it == 0 {
             let mut mismatch_count = 0usize;
             for agent in 0..N {
@@ -469,7 +498,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                             quantize_fixed(correction[1]) as i32,
                         ];
                     }
-                    let base = N * 24 + csr_index * CONTACT_DEBUG_STRIDE as usize;
+                    let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
                     let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
                     let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
                     let gpu_normal = [
@@ -566,13 +595,46 @@ async fn run() -> Result<(), Box<dyn Error>> {
             maxcpu = maxcpu.max(cpu_corr[i][0].abs()).max(cpu_corr[i][1].abs());
             maxgpu = maxgpu.max((gx as i64).abs()).max((gy as i64).abs());
         }
+        for i in 0..N {
+            let base = N * 24 + i * 8;
+            let gpu_position = [
+                f32::from_le_bytes(bytes[base..base + 4].try_into()?),
+                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
+            ];
+            let cpu_position = [
+                cpu_pos[i][0] + cpu_corr[i][0] as f32 / SCALE,
+                cpu_pos[i][1] + cpu_corr[i][1] as f32 / SCALE,
+            ];
+            let ulps = [
+                ulp_distance(cpu_position[0], gpu_position[0]),
+                ulp_distance(cpu_position[1], gpu_position[1]),
+            ];
+            let component_mismatch = [
+                cpu_position[0].to_bits() != gpu_position[0].to_bits(),
+                cpu_position[1].to_bits() != gpu_position[1].to_bits(),
+            ];
+            if component_mismatch[0] || component_mismatch[1] {
+                position_bit_mismatch_entities += 1;
+                position_component_mismatches += component_mismatch.iter().filter(|&&v| v).count();
+                if first_position_mismatch.is_none() {
+                    first_position_mismatch = Some(PositionDiagnostic {
+                        agent: i,
+                        cpu_position,
+                        gpu_position,
+                        cpu_bits: [cpu_position[0].to_bits(), cpu_position[1].to_bits()],
+                        gpu_bits: [gpu_position[0].to_bits(), gpu_position[1].to_bits()],
+                        ulp_distance: ulps,
+                    });
+                }
+            }
+            max_position_abs_error = max_position_abs_error
+                .max((cpu_position[0] - gpu_position[0]).abs())
+                .max((cpu_position[1] - gpu_position[1]).abs());
+            max_position_ulp_distance = max_position_ulp_distance.max(ulps[0]).max(ulps[1]);
+            cpu_pos[i] = cpu_position;
+        }
         drop(bytes);
         rb.unmap();
-        for i in 0..N {
-            for k in 0..2 {
-                cpu_pos[i][k] += cpu_corr[i][k] as f32 / SCALE;
-            }
-        }
         iterations.push(Iteration {
             iteration: it + 1,
             neighbor_count_mismatches: nm,
@@ -580,6 +642,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
             neighbor_checksum_mismatches: hm,
             correction_mismatches: cm,
             first_mismatch: first,
+            position_bit_mismatch_entities,
+            position_component_mismatches,
+            first_position_mismatch,
+            max_position_abs_error,
+            max_position_ulp_distance,
             max_abs_cpu_accumulator: maxcpu,
             max_abs_gpu_accumulator: maxgpu,
         });
