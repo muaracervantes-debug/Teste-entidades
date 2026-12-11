@@ -34,6 +34,60 @@ struct GpuPosition {
     value: [f32; 2],
 }
 
+
+#[derive(Serialize)]
+struct DebugReport {
+    schema_version: u32,
+    experiment: &'static str,
+    population: usize,
+    hardware_adapter: String,
+    hardware_backend: String,
+    methodology: &'static str,
+    configuration: DebugConfiguration,
+    iterations: Vec<DebugIteration>,
+}
+
+#[derive(Serialize)]
+struct DebugConfiguration {
+    jacobi_iterations: usize,
+    relaxation: f32,
+    fixed_point_scale: f32,
+    position_tolerance: f32,
+    contact_count: usize,
+    neighbor_count: usize,
+}
+
+#[derive(Serialize)]
+struct DebugIteration {
+    iteration: usize,
+    max_position_error: f32,
+    mean_position_error: f32,
+    entities_above_tolerance: usize,
+    unresolved_pairs_cpu: usize,
+    unresolved_pairs_gpu: usize,
+    max_correction_cpu: f32,
+    max_correction_gpu: f32,
+    max_correction_error: f32,
+    first_divergent_entity: Option<DebugEntity>,
+    top_divergent_entities: Vec<DebugEntity>,
+}
+
+#[derive(Clone, Serialize)]
+struct DebugEntity {
+    index: usize,
+    position_cpu: [f32; 2],
+    position_gpu: [f32; 2],
+    correction_cpu: [f32; 2],
+    correction_gpu: [f32; 2],
+    position_error: f32,
+    correction_error: f32,
+}
+
+struct JacobiTraceStep {
+    positions: Vec<[f32; 2]>,
+    corrections: Vec<[f32; 2]>,
+}
+
 #[derive(Serialize)]
 struct Report {
     schema_version: u32,
@@ -397,7 +451,38 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     if validation_passed { "OK" } else { "FALHOU" }
                 );
                 if !validation_passed {
-                    return Err(format!("Jacobi GPU divergiu da referencia CPU em {population} entidades (erro {max_error})").into());
+                    let debug_output = std::env::args()
+                        .nth(2)
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("gpu-overlap-resolution-debug.json"));
+                    let cpu_trace = solve_jacobi_cpu_per_agent_trace(
+                        &initial_positions,
+                        &neighbor_offsets,
+                        &neighbor_indices,
+                    );
+                    let gpu_trace = run_gpu_diagnostic(
+                        &device,
+                        &queue,
+                        &initial_positions,
+                        &neighbor_offsets_buffer,
+                        &neighbors_buffer,
+                        &accumulate_pipeline,
+                        &apply_pipeline,
+                    )?;
+                    let debug_report = build_debug_report(
+                        population,
+                        &info.name,
+                        format!("{:?}", info.backend),
+                        &contacts,
+                        neighbor_indices.len(),
+                        &cpu_trace,
+                        &gpu_trace,
+                    );
+                    fs::write(&debug_output, serde_json::to_string_pretty(&debug_report)?)?;
+                    println!("Diagnostico detalhado salvo em: {}", debug_output.display());
+                    return Err(format!(
+                        "Jacobi GPU divergiu da referencia CPU em {population} entidades (erro {max_error}); consulte o arquivo de diagnostico"
+                    ).into());
                 }
             }
         }
@@ -558,6 +643,282 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
         }
     }
     positions
+}
+
+
+fn solve_jacobi_cpu_per_agent_trace(
+    initial: &[[f32; 2]],
+    neighbor_offsets: &[u32],
+    neighbors: &[u32],
+) -> Vec<JacobiTraceStep> {
+    let mut positions = initial.to_vec();
+    let mut trace = Vec::with_capacity(ITERATIONS);
+    let diameter = RADIUS * 2.0;
+
+    for _ in 0..ITERATIONS {
+        let mut corrections = vec![[0i64; 2]; positions.len()];
+        for index in 0..positions.len() {
+            let mut total = [0i64; 2];
+            for &other in
+                &neighbors[neighbor_offsets[index] as usize..neighbor_offsets[index + 1] as usize]
+            {
+                let delta = [
+                    positions[index][0] - positions[other as usize][0],
+                    positions[index][1] - positions[other as usize][1],
+                ];
+                let distance_squared = delta[0] * delta[0] + delta[1] * delta[1];
+                if distance_squared >= diameter * diameter {
+                    continue;
+                }
+                let distance = distance_squared.sqrt();
+                let axis_is_x = (index as u32 + other) % 2 == 0;
+                let normal = if distance_squared > 1.0e-12 {
+                    [delta[0] / distance, delta[1] / distance]
+                } else if axis_is_x {
+                    [if (index as u32) < other { 1.0 } else { -1.0 }, 0.0]
+                } else {
+                    [0.0, if (index as u32) < other { 1.0 } else { -1.0 }]
+                };
+                let penetration = diameter - distance;
+                let correction = [
+                    normal[0] * penetration * 0.5 * RELAXATION,
+                    normal[1] * penetration * 0.5 * RELAXATION,
+                ];
+                total[0] += (correction[0] * FIXED_POINT_SCALE).round() as i64;
+                total[1] += (correction[1] * FIXED_POINT_SCALE).round() as i64;
+            }
+            corrections[index] = total;
+        }
+
+        let corrections_f32: Vec<[f32; 2]> = corrections
+            .iter()
+            .map(|value| [
+                value[0] as f32 / FIXED_POINT_SCALE,
+                value[1] as f32 / FIXED_POINT_SCALE,
+            ])
+            .collect();
+        for (position, correction) in positions.iter_mut().zip(&corrections) {
+            position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
+            position[1] += correction[1] as f32 / FIXED_POINT_SCALE;
+        }
+        trace.push(JacobiTraceStep {
+            positions: positions.clone(),
+            corrections: corrections_f32,
+        });
+    }
+    trace
+}
+
+fn run_gpu_diagnostic(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    initial_positions: &[[f32; 2]],
+    neighbor_offsets_buffer: &wgpu::Buffer,
+    neighbors_buffer: &wgpu::Buffer,
+    accumulate_pipeline: &wgpu::ComputePipeline,
+    apply_pipeline: &wgpu::ComputePipeline,
+) -> Result<Vec<JacobiTraceStep>, Box<dyn Error>> {
+    let population = initial_positions.len();
+    let gpu_positions: Vec<GpuPosition> = initial_positions
+        .iter()
+        .copied()
+        .map(|value| GpuPosition { value })
+        .collect();
+    let position_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("jacobi-debug-positions"),
+        contents: bytemuck::cast_slice(&gpu_positions),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let correction_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("jacobi-debug-corrections"),
+        size: population as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let correction_readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("jacobi-debug-correction-readback"),
+        size: population as u64 * 8,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let position_readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("jacobi-debug-position-readback"),
+        size: population as u64 * 8,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let accumulate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("jacobi-debug-accumulate-bind-group"),
+        layout: &accumulate_pipeline.get_bind_group_layout(1),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: position_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: neighbor_offsets_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: neighbors_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: correction_buffer.as_entire_binding() },
+        ],
+    });
+    let apply_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("jacobi-debug-apply-bind-group"),
+        layout: &apply_pipeline.get_bind_group_layout(2),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: position_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: correction_buffer.as_entire_binding() },
+        ],
+    });
+
+    let mut trace = Vec::with_capacity(ITERATIONS);
+    for _ in 0..ITERATIONS {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("jacobi-debug-iteration-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("jacobi-debug-accumulate-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(accumulate_pipeline);
+            pass.set_bind_group(1, &accumulate_bind_group, &[]);
+            pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(
+            &correction_buffer, 0, &correction_readback, 0, population as u64 * 8,
+        );
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("jacobi-debug-apply-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(apply_pipeline);
+            pass.set_bind_group(2, &apply_bind_group, &[]);
+            pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(
+            &position_buffer, 0, &position_readback, 0, population as u64 * 8,
+        );
+        let submission = queue.submit([encoder.finish()]);
+
+        let correction_bytes = {
+            let mapped = map_readback(device, &correction_readback, Some(submission))?;
+            let bytes = mapped.to_vec();
+            drop(mapped);
+            correction_readback.unmap();
+            bytes
+        };
+        let position_bytes = {
+            let mapped = map_readback(device, &position_readback, None)?;
+            let bytes = mapped.to_vec();
+            drop(mapped);
+            position_readback.unmap();
+            bytes
+        };
+        let mut corrections = Vec::with_capacity(population);
+        for chunk in correction_bytes.chunks_exact(8) {
+            let x = i32::from_le_bytes(chunk[0..4].try_into()?);
+            let y = i32::from_le_bytes(chunk[4..8].try_into()?);
+            corrections.push([
+                x as f32 / FIXED_POINT_SCALE,
+                y as f32 / FIXED_POINT_SCALE,
+            ]);
+        }
+        let mut positions = Vec::with_capacity(population);
+        for chunk in position_bytes.chunks_exact(8) {
+            let x = f32::from_le_bytes(chunk[0..4].try_into()?);
+            let y = f32::from_le_bytes(chunk[4..8].try_into()?);
+            positions.push([x, y]);
+        }
+        trace.push(JacobiTraceStep { positions, corrections });
+    }
+    Ok(trace)
+}
+
+fn build_debug_report(
+    population: usize,
+    adapter: &str,
+    backend: String,
+    contacts: &[(u32, u32)],
+    neighbor_count: usize,
+    cpu_trace: &[JacobiTraceStep],
+    gpu_trace: &[JacobiTraceStep],
+) -> DebugReport {
+    let mut iterations = Vec::with_capacity(cpu_trace.len());
+    for (iteration_index, (cpu, gpu)) in cpu_trace.iter().zip(gpu_trace).enumerate() {
+        let mut errors = Vec::with_capacity(population);
+        let mut max_correction_cpu = 0.0f32;
+        let mut max_correction_gpu = 0.0f32;
+        let mut max_correction_error = 0.0f32;
+        for index in 0..population {
+            let position_error = (cpu.positions[index][0] - gpu.positions[index][0])
+                .abs()
+                .max((cpu.positions[index][1] - gpu.positions[index][1]).abs());
+            let correction_error = (cpu.corrections[index][0] - gpu.corrections[index][0])
+                .abs()
+                .max((cpu.corrections[index][1] - gpu.corrections[index][1]).abs());
+            max_correction_cpu = max_correction_cpu.max(
+                cpu.corrections[index][0].abs().max(cpu.corrections[index][1].abs()),
+            );
+            max_correction_gpu = max_correction_gpu.max(
+                gpu.corrections[index][0].abs().max(gpu.corrections[index][1].abs()),
+            );
+            max_correction_error = max_correction_error.max(correction_error);
+            errors.push(DebugEntity {
+                index,
+                position_cpu: cpu.positions[index],
+                position_gpu: gpu.positions[index],
+                correction_cpu: cpu.corrections[index],
+                correction_gpu: gpu.corrections[index],
+                position_error,
+                correction_error,
+            });
+        }
+        let max_position_error = errors.iter().fold(0.0f32, |m, e| m.max(e.position_error));
+        let mean_position_error = errors.iter().map(|e| e.position_error).sum::<f32>()
+            / population.max(1) as f32;
+        let entities_above_tolerance = errors
+            .iter()
+            .filter(|e| e.position_error > POSITION_TOLERANCE)
+            .count();
+        let first_divergent_entity = errors
+            .iter()
+            .find(|e| e.position_error > POSITION_TOLERANCE)
+            .cloned();
+        errors.sort_by(|a, b| b.position_error.total_cmp(&a.position_error));
+        let top_divergent_entities = errors
+            .into_iter()
+            .filter(|e| e.position_error > POSITION_TOLERANCE)
+            .take(20)
+            .collect();
+        iterations.push(DebugIteration {
+            iteration: iteration_index + 1,
+            max_position_error,
+            mean_position_error,
+            entities_above_tolerance,
+            unresolved_pairs_cpu: count_overlaps(&cpu.positions, contacts),
+            unresolved_pairs_gpu: count_overlaps(&gpu.positions, contacts),
+            max_correction_cpu,
+            max_correction_gpu,
+            max_correction_error,
+            first_divergent_entity,
+            top_divergent_entities,
+        });
+    }
+
+    DebugReport {
+        schema_version: 1,
+        experiment: "GPU-3C Jacobi per-iteration diagnostic",
+        population,
+        hardware_adapter: adapter.to_owned(),
+        hardware_backend: backend,
+        methodology: "Diagnostic run outside benchmark timing. CPU and GPU states and per-agent corrections are read after every Jacobi iteration. Only the first divergent entity and the 20 largest position-error entities are retained per iteration.",
+        configuration: DebugConfiguration {
+            jacobi_iterations: ITERATIONS,
+            relaxation: RELAXATION,
+            fixed_point_scale: FIXED_POINT_SCALE,
+            position_tolerance: POSITION_TOLERANCE,
+            contact_count: contacts.len(),
+            neighbor_count,
+        },
+        iterations,
+    }
 }
 
 fn solve_jacobi_cpu_per_agent(
