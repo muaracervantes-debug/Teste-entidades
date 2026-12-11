@@ -260,7 +260,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let contact_debug_buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("first-agent-contact-debug"), size: max_degree.max(1) as u64 * 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+    let contact_debug_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("first-agent-contact-debug"),
+        size: max_degree.max(1) as u64 * 32,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
     let rb = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
         size: N as u64 * 24 + max_degree.max(1) as u64 * 32,
@@ -291,7 +296,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 binding: 4,
                 resource: statbuf.as_entire_binding(),
             },
-            wgpu::BindGroupEntry { binding: 5, resource: contact_debug_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: contact_debug_buffer.as_entire_binding(),
+            },
         ],
     });
     let apply_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -352,7 +360,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         enc.copy_buffer_to_buffer(&corrbuf, 0, &rb, 0, N as u64 * 8);
         enc.copy_buffer_to_buffer(&statbuf, 0, &rb, N as u64 * 8, N as u64 * 16);
-        if it == 0 { enc.copy_buffer_to_buffer(&contact_debug_buffer, 0, &rb, N as u64 * 24, max_degree.max(1) as u64 * 32); }
+        if it == 0 {
+            enc.copy_buffer_to_buffer(
+                &contact_debug_buffer,
+                0,
+                &rb,
+                N as u64 * 24,
+                max_degree.max(1) as u64 * 32,
+            );
+        }
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("apply"),
@@ -382,12 +398,64 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut maxcpu = 0i64;
         let mut maxgpu = 0i64;
         if it == 0 {
-            for (local, &neighbor) in neighbors[offsets[180] as usize..offsets[181] as usize].iter().enumerate() {
-                let d=[cpu_pos[180][0]-cpu_pos[neighbor as usize][0],cpu_pos[180][1]-cpu_pos[neighbor as usize][1]]; let ds=d[0]*d[0]+d[1]*d[1];
-                let mut normal=[0.0,0.0]; let mut correction=[0.0,0.0]; let mut quantized=[0i32;2];
-                if ds<DIAMETER*DIAMETER { let dist=ds.sqrt(); normal=if ds>1e-12 {[d[0]/dist,d[1]/dist]} else if (180u32+neighbor)%2==0 {[if 180u32<neighbor {1.0}else{-1.0},0.0]} else {[0.0,if 180u32<neighbor {1.0}else{-1.0}]}; correction=[normal[0]*(DIAMETER-dist)*0.4,normal[1]*(DIAMETER-dist)*0.4]; quantized=[(correction[0]*SCALE).round() as i32,(correction[1]*SCALE).round() as i32]; }
-                let base=N*24+local*32; let gpu_ds=f32::from_le_bytes(bytes[base..base+4].try_into()?); let gpu_active=u32::from_le_bytes(bytes[base+4..base+8].try_into()?) != 0; let gpu_normal=[f32::from_le_bytes(bytes[base+8..base+12].try_into()?),f32::from_le_bytes(bytes[base+12..base+16].try_into()?)]; let gpu_correction=[f32::from_le_bytes(bytes[base+16..base+20].try_into()?),f32::from_le_bytes(bytes[base+20..base+24].try_into()?)]; let gpu_quantized=[i32::from_le_bytes(bytes[base+24..base+28].try_into()?),i32::from_le_bytes(bytes[base+28..base+32].try_into()?)];
-                first_agent_contact_diagnostics.push(ContactDiagnostic{neighbor,cpu_overlap:ds<DIAMETER*DIAMETER,gpu_overlap:gpu_active,cpu_distance_squared:ds,gpu_distance_squared:gpu_ds,cpu_normal:normal,gpu_normal,cpu_correction:correction,gpu_correction,cpu_quantized:quantized,gpu_quantized});
+            for (local, &neighbor) in neighbors[offsets[180] as usize..offsets[181] as usize]
+                .iter()
+                .enumerate()
+            {
+                let d = [
+                    cpu_pos[180][0] - cpu_pos[neighbor as usize][0],
+                    cpu_pos[180][1] - cpu_pos[neighbor as usize][1],
+                ];
+                let ds = d[0] * d[0] + d[1] * d[1];
+                let mut normal = [0.0, 0.0];
+                let mut correction = [0.0, 0.0];
+                let mut quantized = [0i32; 2];
+                if ds < DIAMETER * DIAMETER {
+                    let dist = ds.sqrt();
+                    normal = if ds > 1e-12 {
+                        [d[0] / dist, d[1] / dist]
+                    } else if (180u32 + neighbor) % 2 == 0 {
+                        [if 180u32 < neighbor { 1.0 } else { -1.0 }, 0.0]
+                    } else {
+                        [0.0, if 180u32 < neighbor { 1.0 } else { -1.0 }]
+                    };
+                    correction = [
+                        normal[0] * (DIAMETER - dist) * 0.4,
+                        normal[1] * (DIAMETER - dist) * 0.4,
+                    ];
+                    quantized = [
+                        (correction[0] * SCALE).round() as i32,
+                        (correction[1] * SCALE).round() as i32,
+                    ];
+                }
+                let base = N * 24 + local * 32;
+                let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
+                let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
+                let gpu_normal = [
+                    f32::from_le_bytes(bytes[base + 8..base + 12].try_into()?),
+                    f32::from_le_bytes(bytes[base + 12..base + 16].try_into()?),
+                ];
+                let gpu_correction = [
+                    f32::from_le_bytes(bytes[base + 16..base + 20].try_into()?),
+                    f32::from_le_bytes(bytes[base + 20..base + 24].try_into()?),
+                ];
+                let gpu_quantized = [
+                    i32::from_le_bytes(bytes[base + 24..base + 28].try_into()?),
+                    i32::from_le_bytes(bytes[base + 28..base + 32].try_into()?),
+                ];
+                first_agent_contact_diagnostics.push(ContactDiagnostic {
+                    neighbor,
+                    cpu_overlap: ds < DIAMETER * DIAMETER,
+                    gpu_overlap: gpu_active,
+                    cpu_distance_squared: ds,
+                    gpu_distance_squared: gpu_ds,
+                    cpu_normal: normal,
+                    gpu_normal,
+                    cpu_correction: correction,
+                    gpu_correction,
+                    cpu_quantized: quantized,
+                    gpu_quantized,
+                });
             }
         }
         for i in 0..N {
