@@ -183,6 +183,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
         })
         .await?;
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("csr-audit-shader"),source:wgpu::ShaderSource::Wgsl(r#"
         @group(0) @binding(0) var<storage,read_write> pos:array<vec2<f32>>;
         @group(0) @binding(1) var<storage,read> offs:array<u32>;
@@ -215,6 +216,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
             pos[i]=pos[i]+vec2<f32>(corr[i])/S;
         }
     "#.into())});
+    let compilation_info = shader.get_compilation_info().await;
+    for message in &compilation_info.messages {
+        eprintln!("WGSL {:?}: {} (local: {:?})", message.message_type, message.message, message.location);
+    }
+    if let Some(error) = device.pop_error_scope().await {
+        return Err(format!("Falha de validação do shader WGSL: {error}").into());
+    }
     let step = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("csr-step"),
         layout: None,
