@@ -33,7 +33,7 @@ jobs:
         run: cargo test --all-targets
 
       - name: Check desktop feature
-        run: cargo check --features desktop --bin gpu-probe --bin gpu-movement --bin gpu-visualization --bin gpu-broadphase --bin gpu-narrow-phase --bin gpu-overlap-resolution
+        run: cargo check --features desktop --bin gpu-probe --bin gpu-movement --bin gpu-visualization --bin gpu-broadphase --bin gpu-narrow-phase --bin gpu-overlap-resolution --bin gpu-overlap-csr-audit
 
   benchmark:
     name: Full benchmark (Windows)
