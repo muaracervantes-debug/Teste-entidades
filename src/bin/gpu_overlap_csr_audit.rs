@@ -32,6 +32,10 @@ struct ContactDiagnostic {
     gpu_normal: [f32; 2],
     cpu_correction: [f32; 2],
     gpu_correction: [f32; 2],
+    cpu_scaled: [f32; 2],
+    gpu_scaled: [f32; 2],
+    cpu_rounded_magnitude: [f32; 2],
+    gpu_rounded_magnitude: [f32; 2],
     cpu_quantized: [i32; 2],
     gpu_quantized: [i32; 2],
 }
@@ -190,7 +194,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         @group(0) @binding(2) var<storage,read> nbrs:array<u32>;
         @group(0) @binding(3) var<storage,read_write> corr:array<vec2<i32>>;
         @group(0) @binding(4) var<storage,read_write> stats:array<vec4<u32>>;
-        struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32> };
+        struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32>, scaled:vec2<f32>, rounded_magnitude:vec2<f32> };
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
         const D:f32=0.009; const S:f32=1000000.0;
         fn quant(v:f32)->i32 {let x=v*S;let m=floor(abs(x)+0.5);if(x<0.0){return -i32(m);}return i32(m);}
@@ -199,15 +203,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
             for(var c=a;c<b;c=c+1u){
                 let j=nbrs[c];hash=(hash^j)*16777619u;
-                let d=pos[i]-pos[j];let ds=dot(d,d);var n=vec2<f32>(0.0);var correction=vec2<f32>(0.0);var q=vec2<i32>(0);
+                let d=pos[i]-pos[j];let ds=dot(d,d);var n=vec2<f32>(0.0);var correction=vec2<f32>(0.0);var q=vec2<i32>(0);var scaled=vec2<f32>(0.0);var rounded_magnitude=vec2<f32>(0.0);
                 if(ds<D*D){active_count=active_count+1u;
                     if(ds>1e-12){n=d/sqrt(ds);}else{
                         let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
                         if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
                     }
-                    correction=n*((D-sqrt(ds))*0.4);q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
+                    correction=n*((D-sqrt(ds))*0.4);scaled=correction*S;rounded_magnitude=floor(abs(scaled)+vec2<f32>(0.5));q=vec2<i32>(quant(correction.x),quant(correction.y));total=total+q;
                 }
-                if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q);}
+                if(i==180u){contact_debug[c-a]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);}
             }
             corr[i]=total;stats[i]=vec4<u32>(b-a,active_count,hash,bitcast<u32>(total.x));
         }
@@ -273,13 +277,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let contact_debug_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("first-agent-contact-debug"),
-        size: max_degree.max(1) as u64 * 32,
+        size: max_degree.max(1) as u64 * 48,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     let rb = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
-        size: N as u64 * 24 + max_degree.max(1) as u64 * 32,
+        size: N as u64 * 24 + max_degree.max(1) as u64 * 48,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -420,6 +424,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ds = d[0] * d[0] + d[1] * d[1];
                 let mut normal = [0.0, 0.0];
                 let mut correction = [0.0, 0.0];
+                let mut scaled = [0.0f32; 2];
+                let mut rounded_magnitude = [0.0f32; 2];
                 let mut quantized = [0i32; 2];
                 if ds < DIAMETER * DIAMETER {
                     let dist = ds.sqrt();
@@ -434,10 +440,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         normal[0] * (DIAMETER - dist) * 0.4,
                         normal[1] * (DIAMETER - dist) * 0.4,
                     ];
-                    quantized = [
-                        (correction[0] * SCALE).round() as i32,
-                        (correction[1] * SCALE).round() as i32,
+                    // Preserve the exact left-to-right operation order used by the CPU solver.
+                    scaled = [
+                        normal[0] * (DIAMETER - dist) * 0.4 * SCALE,
+                        normal[1] * (DIAMETER - dist) * 0.4 * SCALE,
                     ];
+                    rounded_magnitude = [
+                        (scaled[0].abs() + 0.5).floor(),
+                        (scaled[1].abs() + 0.5).floor(),
+                    ];
+                    quantized = [scaled[0].round() as i32, scaled[1].round() as i32];
                 }
                 let base = N * 24 + local * 32;
                 let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
@@ -454,6 +466,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     i32::from_le_bytes(bytes[base + 24..base + 28].try_into()?),
                     i32::from_le_bytes(bytes[base + 28..base + 32].try_into()?),
                 ];
+                let gpu_scaled = [
+                    f32::from_le_bytes(bytes[base + 32..base + 36].try_into()?),
+                    f32::from_le_bytes(bytes[base + 36..base + 40].try_into()?),
+                ];
+                let gpu_rounded_magnitude = [
+                    f32::from_le_bytes(bytes[base + 40..base + 44].try_into()?),
+                    f32::from_le_bytes(bytes[base + 44..base + 48].try_into()?),
+                ];
                 first_agent_contact_diagnostics.push(ContactDiagnostic {
                     neighbor,
                     cpu_overlap: ds < DIAMETER * DIAMETER,
@@ -464,6 +484,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     gpu_normal,
                     cpu_correction: correction,
                     gpu_correction,
+                    cpu_scaled: scaled,
+                    gpu_scaled,
+                    cpu_rounded_magnitude: rounded_magnitude,
+                    gpu_rounded_magnitude,
                     cpu_quantized: quantized,
                     gpu_quantized,
                 });
