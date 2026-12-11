@@ -25,11 +25,11 @@ struct Iteration {
     iteration: usize,
     neighbor_count_mismatches: usize,
     active_count_mismatches: usize,
+    neighbor_checksum_mismatches: usize,
     correction_mismatches: usize,
     first_mismatch: Option<usize>,
     max_abs_cpu_accumulator: i64,
     max_abs_gpu_accumulator: i64,
-    max_position_error: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -170,14 +170,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let expected=(offsets[i+1]-offsets[i]) as u32;
             if visited!=expected{nm+=1;first.get_or_insert(i);}
             if active!=cpu_active[i]{am+=1;first.get_or_insert(i);}
+            let hash=u32::from_le_bytes(bytes[sb+8..sb+12].try_into()?);
+            let mut expected_hash=2166136261u32;
+            for &neighbor in &neighbors[offsets[i] as usize..offsets[i+1] as usize] { expected_hash=(expected_hash^neighbor).wrapping_mul(16777619); }
+            if hash!=expected_hash { hm+=1; first.get_or_insert(i); }
             if gx as i64!=cpu_corr[i][0]||gy as i64!=cpu_corr[i][1]{cm+=1;first.get_or_insert(i);}
             maxcpu=maxcpu.max(cpu_corr[i][0].abs()).max(cpu_corr[i][1].abs());maxgpu=maxgpu.max((gx as i64).abs()).max((gy as i64).abs());
         }
         drop(bytes);rb.unmap();
-        for i in 0..N{for k in 0..2{cpu_pos[i][k]+=cpu_corr[i][k] as f32/SCALE;gpu_pos[i][k]+=cpu_corr[i][k] as f32/SCALE;}}
-        // GPU positions are independently read in the following revision only if correction parity fails.
-        let maxerr=0.0f32; // Position comparison is represented by exact per-agent correction parity in this audit.
-        iterations.push(Iteration{iteration:it+1,neighbor_count_mismatches:nm,active_count_mismatches:am,neighbor_checksum_mismatches:hm,correction_mismatches:cm,first_mismatch:first,max_abs_cpu_accumulator:maxcpu,max_abs_gpu_accumulator:maxgpu,max_position_error:maxerr});
+        for i in 0..N { for k in 0..2 { cpu_pos[i][k] += cpu_corr[i][k] as f32 / SCALE; } }
+        iterations.push(Iteration{iteration:it+1,neighbor_count_mismatches:nm,active_count_mismatches:am,neighbor_checksum_mismatches:hm,correction_mismatches:cm,first_mismatch:first,max_abs_cpu_accumulator:maxcpu,max_abs_gpu_accumulator:maxgpu});
         println!("Iteracao {}: vizinhos divergentes {}, overlaps divergentes {}, checksum CSR divergente {}, correcoes divergentes {}",it+1,nm,am,hm,cm);
     }
     let report=Report{experiment:"GPU-3C CSR and fixed-point audit",population:N,contacts:contacts.len(),csr_neighbors:neighbors.len(),csr_max_degree:max_degree,csr_invalid_indices:invalid,csr_non_monotonic_offsets:nonmono,cpu_i32_overflow_entities:cpu_overflow,iterations};
