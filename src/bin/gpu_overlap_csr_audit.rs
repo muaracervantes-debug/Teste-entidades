@@ -442,10 +442,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         normal[1] * (DIAMETER - dist) * 0.5 * 0.8,
                     ];
                     // Preserve the exact left-to-right operation order used by the CPU solver.
-                    scaled = [
-                        correction[0] * SCALE,
-                        correction[1] * SCALE,
-                    ];
+                    scaled = [correction[0] * SCALE, correction[1] * SCALE];
                     rounded_magnitude = [
                         (scaled[0].abs() + 0.5).floor(),
                         (scaled[1].abs() + 0.5).floor(),
