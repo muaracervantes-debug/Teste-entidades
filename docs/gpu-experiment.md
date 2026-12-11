@@ -156,6 +156,8 @@ Implementado em `src/bin/gpu_overlap_resolution.rs`, sem alterar GPU-3A, GPU-3B 
 - Testa 1.000, 10.000, 50.000 e 100.000 entidades, com um warmup e cinco repetições.
 - O JSON registra hardware, contatos iniciais, pares ainda sobrepostos, erro par-CPU versus agente-CPU, erro agente-CPU versus GPU e tempos.
 - JSON padrão: `gpu-overlap-resolution-results.json`; um caminho alternativo pode ser passado como primeiro argumento.
+- Quando a validação falha, executa uma passagem diagnóstica fora do benchmark e grava `gpu-overlap-resolution-debug.json` (ou o caminho passado como segundo argumento). O arquivo registra erro máximo/médio por iteração, entidades acima da tolerância, pares ainda sobrepostos, magnitude das correções CPU/GPU, primeira entidade divergente e até 20 maiores divergências com posições e correções de ambos os lados.
+- A leitura detalhada é feita após cada iteração apenas na execução diagnóstica; esses readbacks adicionais não entram nos tempos do benchmark.
 
 Executar:
 
@@ -163,6 +165,6 @@ Executar:
 cargo run --release --features desktop --bin gpu-overlap-resolution
 ```
 
-Ou executar `run-gpu-overlap-resolution.bat`.
+Ou executar `run-gpu-overlap-resolution.bat`. O launcher aceita o caminho do JSON de resultados como primeiro argumento e o caminho do JSON de diagnóstico como segundo argumento.
 
 A medição CPU usa o solver por agente em CSR. A medição GPU ponta a ponta inclui upload das posições, da estrutura CSR de vizinhos, oito iterações (acumulação por entidade e aplicação) e readback. Não há GPU timestamp queries, portanto não é reportado o tempo isolado dos shaders. A lista fixa de contatos é intencional nesta etapa: a atualização da broadphase/narrow phase entre iterações será avaliada na integração posterior, não neste teste isolado.
