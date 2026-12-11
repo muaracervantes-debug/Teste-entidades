@@ -38,6 +38,7 @@ struct Report {
     csr_non_monotonic_offsets: usize,
     cpu_i32_overflow_entities: Vec<usize>,
     iterations: Vec<Iteration>,
+    first_iteration_contact_mismatches: usize,
     first_divergent_contacts: Vec<ContactDiagnostic>,
 }
 #[derive(Serialize)]
@@ -298,7 +299,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         mapped_at_creation: false,
     });
     let contact_debug_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("first-agent-contact-debug"),
+        label: Some("all-contact-intermediate-debug"),
         size: neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
@@ -355,6 +356,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let mut iterations = Vec::new();
     let mut first_divergent_contacts = Vec::new();
+    let mut first_iteration_contact_mismatches = 0usize;
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
         let mut cpu_corr = vec![[0i64; 2]; N];
@@ -529,6 +531,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            first_iteration_contact_mismatches = mismatch_count;
             println!("Divergencias intermediarias por contato na iteracao 1: {mismatch_count}");
         }
         for i in 0..N {
@@ -599,6 +602,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         csr_non_monotonic_offsets: nonmono,
         cpu_i32_overflow_entities: cpu_overflow,
         iterations,
+        first_iteration_contact_mismatches,
         first_divergent_contacts,
     };
     fs::write(
