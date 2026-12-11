@@ -146,7 +146,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         wgpu::BindGroupEntry{binding:0,resource:posbuf.as_entire_binding()},
         wgpu::BindGroupEntry{binding:3,resource:corrbuf.as_entire_binding()},
     ]});
-    let mut iterations=Vec::new();let mut cpu_pos=positions.clone();let mut gpu_pos=positions.clone();
+    let mut iterations=Vec::new();let mut cpu_pos=positions.clone();
     for it in 0..ITERATIONS {
         let mut cpu_corr=vec![[0i64;2];N];let mut cpu_active=vec![0u32;N];
         for i in 0..N {for &j in &neighbors[offsets[i] as usize..offsets[i+1] as usize]{
