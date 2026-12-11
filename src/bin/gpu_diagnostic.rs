@@ -180,6 +180,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     let map_result = rx.recv_timeout(Duration::from_secs(30)).map_err(|e|e.to_string())
         .and_then(|v|v.map_err(|e|e.to_string()));
     let mut mismatches=0_u32; let mut first=None; let mut checksum=0_u64;
+    let mut map_range_error: Option<String> = None;
     if poll_error.is_none() && map_result.is_ok() {
         match slice.get_mapped_range() {
             Ok(mapped) => {
@@ -193,7 +194,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
                 readback.unmap();
             }
             Err(e) => {
-                r["dispatch_audit"]["map_range_error"] = json!(e.to_string());
+                map_range_error = Some(e.to_string());
             }
         }
     }
@@ -202,6 +203,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     r["dispatch_audit"] = json!({
         "element_count":N,"workgroup_size":64,"workgroups":[N.div_ceil(64),1,1],
         "validation_error":validation_error,"poll_error":poll_error,"map_error":map_error,
+        "map_range_error":map_range_error,
         "mismatch_count":mismatches,"first_mismatch":first,"output_checksum":checksum,
         "status":if passed {"passed"} else {"failed"}
     });
