@@ -232,7 +232,7 @@ pub fn run_benchmark(config: &BenchmarkConfig) -> Result<BenchmarkReport, Benchm
             let mut resolution_samples = Vec::with_capacity(config.repetitions);
             let mut total_samples = Vec::with_capacity(config.repetitions);
             let mut final_world = initial.snapshot();
-            for repetition in 0..config.repetitions {
+            for _repetition in 0..config.repetitions {
                 let mut working_world = initial.snapshot();
                 let start = Instant::now();
                 let stats = solver.solve(&mut working_world, &detector)?;
