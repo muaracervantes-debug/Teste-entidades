@@ -34,7 +34,6 @@ struct GpuPosition {
     value: [f32; 2],
 }
 
-
 #[derive(Serialize)]
 struct DebugReport {
     schema_version: u32,
@@ -645,7 +644,6 @@ fn solve_jacobi_cpu(initial: &[[f32; 2]], contacts: &[(u32, u32)]) -> Vec<[f32; 
     positions
 }
 
-
 fn solve_jacobi_cpu_per_agent_trace(
     initial: &[[f32; 2]],
     neighbor_offsets: &[u32],
@@ -692,10 +690,12 @@ fn solve_jacobi_cpu_per_agent_trace(
 
         let corrections_f32: Vec<[f32; 2]> = corrections
             .iter()
-            .map(|value| [
-                value[0] as f32 / FIXED_POINT_SCALE,
-                value[1] as f32 / FIXED_POINT_SCALE,
-            ])
+            .map(|value| {
+                [
+                    value[0] as f32 / FIXED_POINT_SCALE,
+                    value[1] as f32 / FIXED_POINT_SCALE,
+                ]
+            })
             .collect();
         for (position, correction) in positions.iter_mut().zip(&corrections) {
             position[0] += correction[0] as f32 / FIXED_POINT_SCALE;
@@ -751,18 +751,36 @@ fn run_gpu_diagnostic(
         label: Some("jacobi-debug-accumulate-bind-group"),
         layout: &accumulate_pipeline.get_bind_group_layout(1),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: position_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: neighbor_offsets_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: neighbors_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: correction_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: position_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: neighbor_offsets_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: neighbors_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: correction_buffer.as_entire_binding(),
+            },
         ],
     });
     let apply_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("jacobi-debug-apply-bind-group"),
         layout: &apply_pipeline.get_bind_group_layout(2),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: position_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: correction_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: position_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: correction_buffer.as_entire_binding(),
+            },
         ],
     });
 
@@ -781,7 +799,11 @@ fn run_gpu_diagnostic(
             pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
         }
         encoder.copy_buffer_to_buffer(
-            &correction_buffer, 0, &correction_readback, 0, population as u64 * 8,
+            &correction_buffer,
+            0,
+            &correction_readback,
+            0,
+            population as u64 * 8,
         );
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -793,7 +815,11 @@ fn run_gpu_diagnostic(
             pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
         }
         encoder.copy_buffer_to_buffer(
-            &position_buffer, 0, &position_readback, 0, population as u64 * 8,
+            &position_buffer,
+            0,
+            &position_readback,
+            0,
+            population as u64 * 8,
         );
         let submission = queue.submit([encoder.finish()]);
 
@@ -815,10 +841,7 @@ fn run_gpu_diagnostic(
         for chunk in correction_bytes.chunks_exact(8) {
             let x = i32::from_le_bytes(chunk[0..4].try_into()?);
             let y = i32::from_le_bytes(chunk[4..8].try_into()?);
-            corrections.push([
-                x as f32 / FIXED_POINT_SCALE,
-                y as f32 / FIXED_POINT_SCALE,
-            ]);
+            corrections.push([x as f32 / FIXED_POINT_SCALE, y as f32 / FIXED_POINT_SCALE]);
         }
         let mut positions = Vec::with_capacity(population);
         for chunk in position_bytes.chunks_exact(8) {
@@ -826,7 +849,10 @@ fn run_gpu_diagnostic(
             let y = f32::from_le_bytes(chunk[4..8].try_into()?);
             positions.push([x, y]);
         }
-        trace.push(JacobiTraceStep { positions, corrections });
+        trace.push(JacobiTraceStep {
+            positions,
+            corrections,
+        });
     }
     Ok(trace)
 }
@@ -854,10 +880,14 @@ fn build_debug_report(
                 .abs()
                 .max((cpu.corrections[index][1] - gpu.corrections[index][1]).abs());
             max_correction_cpu = max_correction_cpu.max(
-                cpu.corrections[index][0].abs().max(cpu.corrections[index][1].abs()),
+                cpu.corrections[index][0]
+                    .abs()
+                    .max(cpu.corrections[index][1].abs()),
             );
             max_correction_gpu = max_correction_gpu.max(
-                gpu.corrections[index][0].abs().max(gpu.corrections[index][1].abs()),
+                gpu.corrections[index][0]
+                    .abs()
+                    .max(gpu.corrections[index][1].abs()),
             );
             max_correction_error = max_correction_error.max(correction_error);
             errors.push(DebugEntity {
@@ -871,8 +901,8 @@ fn build_debug_report(
             });
         }
         let max_position_error = errors.iter().fold(0.0f32, |m, e| m.max(e.position_error));
-        let mean_position_error = errors.iter().map(|e| e.position_error).sum::<f32>()
-            / population.max(1) as f32;
+        let mean_position_error =
+            errors.iter().map(|e| e.position_error).sum::<f32>() / population.max(1) as f32;
         let entities_above_tolerance = errors
             .iter()
             .filter(|e| e.position_error > POSITION_TOLERANCE)
