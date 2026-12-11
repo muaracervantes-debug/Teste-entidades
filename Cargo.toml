@@ -45,6 +45,11 @@ path = "src/bin/gpu_overlap_csr_audit.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "gpu-diagnostic"
+path = "src/bin/gpu_diagnostic.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "gpu-visualization"
 path = "src/bin/gpu_visualization.rs"
 required-features = ["desktop"]
