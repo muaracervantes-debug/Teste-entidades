@@ -868,7 +868,10 @@ fn run_gpu_diagnostic(
         for chunk in correction_bytes.chunks_exact(8) {
             let x = i32::from_le_bytes(chunk[0..4].try_into()?);
             let y = i32::from_le_bytes(chunk[4..8].try_into()?);
-            corrections.push([x as f32 * FIXED_POINT_INV_SCALE, y as f32 * FIXED_POINT_INV_SCALE]);
+            corrections.push([
+                x as f32 * FIXED_POINT_INV_SCALE,
+                y as f32 * FIXED_POINT_INV_SCALE,
+            ]);
         }
         let mut positions = Vec::with_capacity(population);
         for chunk in position_bytes.chunks_exact(8) {
