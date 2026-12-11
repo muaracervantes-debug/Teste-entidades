@@ -1,7 +1,13 @@
 use serde_json::{json, Value};
-use std::{env, fs, path::PathBuf, sync::mpsc, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use wgpu::util::DeviceExt;
 
+#[rustfmt::skip]
 const SHADER: &str = r#"
 @group(0) @binding(0) var<storage, read_write> values: array<u32>;
 @compute @workgroup_size(64)
@@ -11,6 +17,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+#[rustfmt::skip]
 fn main() {
     let path = env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("gpu-diagnostic-complete.json"));
     let mut r = json!({
@@ -36,6 +43,7 @@ fn main() {
     if r["final_status"] != "completed" { std::process::exit(1); }
 }
 
+#[rustfmt::skip]
 async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     let total = Instant::now();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -203,6 +211,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+#[rustfmt::skip]
 fn limits_json(l: &wgpu::Limits) -> Value {
     json!({
         "max_bind_groups":l.max_bind_groups,"max_bindings_per_bind_group":l.max_bindings_per_bind_group,
@@ -219,5 +228,7 @@ fn limits_json(l: &wgpu::Limits) -> Value {
         "max_compute_workgroups_per_dimension":l.max_compute_workgroups_per_dimension
     })
 }
+#[rustfmt::skip]
 fn save(path:&PathBuf,r:&Value){if let Some(p)=path.parent(){if !p.as_os_str().is_empty(){let _=fs::create_dir_all(p);}}if let Ok(s)=serde_json::to_string_pretty(r){let _=fs::write(path,s);}}
+#[rustfmt::skip]
 fn now_ms()->u128{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis()}
