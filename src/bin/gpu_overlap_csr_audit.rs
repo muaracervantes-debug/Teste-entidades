@@ -29,7 +29,11 @@ const CONTACT_DEBUG_STRIDE: u64 = 48;
 
 fn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
-    if bits & 0x8000_0000 != 0 { !bits } else { bits | 0x8000_0000 }
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits | 0x8000_0000
+    }
 }
 
 fn ulp_distance(a: f32, b: f32) -> u32 {
