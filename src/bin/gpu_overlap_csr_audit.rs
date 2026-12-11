@@ -142,6 +142,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         wgpu::BindGroupEntry{binding:3,resource:corrbuf.as_entire_binding()},
         wgpu::BindGroupEntry{binding:4,resource:statbuf.as_entire_binding()},
     ]});
+    let apply_bg=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("audit-apply-bg"),layout:&apply.get_bind_group_layout(0),entries:&[
+        wgpu::BindGroupEntry{binding:0,resource:posbuf.as_entire_binding()},
+        wgpu::BindGroupEntry{binding:3,resource:corrbuf.as_entire_binding()},
+    ]});
     let mut iterations=Vec::new();let mut cpu_pos=positions.clone();let mut gpu_pos=positions.clone();
     for it in 0..ITERATIONS {
         let mut cpu_corr=vec![[0i64;2];N];let mut cpu_active=vec![0u32;N];
@@ -155,7 +159,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("step"),timestamp_writes:None});p.set_pipeline(&step);p.set_bind_group(0,&bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
         enc.copy_buffer_to_buffer(&corrbuf,0,&rb,0,N as u64*8);
         enc.copy_buffer_to_buffer(&statbuf,0,&rb,N as u64*8,N as u64*16);
-        {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("apply"),timestamp_writes:None});p.set_pipeline(&apply);p.set_bind_group(0,&bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
+        {let mut p=enc.begin_compute_pass(&wgpu::ComputePassDescriptor{label:Some("apply"),timestamp_writes:None});p.set_pipeline(&apply);p.set_bind_group(0,&apply_bg,&[]);p.dispatch_workgroups((N as u32).div_ceil(WG),1,1);}
         let sub=queue.submit([enc.finish()]);
         let slice=rb.slice(..);let(tx,rx)=mpsc::channel();slice.map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
         device.poll(wgpu::PollType::Wait{submission_index:Some(sub),timeout:Some(Duration::from_secs(120))})?;rx.recv_timeout(Duration::from_secs(120))??;
