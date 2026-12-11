@@ -3,6 +3,7 @@ use std::{
     env, fs,
     path::PathBuf,
     sync::mpsc,
+    collections::BTreeMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use wgpu::util::DeviceExt;
@@ -20,6 +21,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 #[rustfmt::skip]
 fn main() {
     let path = env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("gpu-diagnostic-complete.json"));
+    let total = Instant::now();
     let mut r = json!({
         "schema_version": 1, "experiment": "GPU Diagnostic & Audit",
         "started_unix_ms": now_ms(),
@@ -45,7 +47,6 @@ fn main() {
 
 #[rustfmt::skip]
 async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
-    let total = Instant::now();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
     if adapters.is_empty() { return Err("Nenhum adaptador wgpu encontrado.".into()); }
@@ -63,6 +64,29 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         }));
     }
     r["adapters"] = json!(list);
+    // Agrupa observacoes com a mesma identidade declarada pelo driver; nao presume
+    // que entradas repetidas sejam dispositivos fisicos diferentes.
+    let mut inventory: BTreeMap<String, Value> = BTreeMap::new();
+    for item in r["adapters"].as_array().into_iter().flatten() {
+        let key = format!("{}|{}|{}|{}",
+            item["name"].as_str().unwrap_or(""),
+            item["vendor_id"].as_u64().unwrap_or(0),
+            item["device_id"].as_u64().unwrap_or(0),
+            item["device_type"].as_str().unwrap_or(""));
+        let entry = inventory.entry(key).or_insert_with(|| json!({
+            "name":item["name"], "vendor_id":item["vendor_id"],
+            "device_id":item["device_id"], "device_type":item["device_type"],
+            "observation_count":0, "backends":[]
+        }));
+        entry["observation_count"] = json!(entry["observation_count"].as_u64().unwrap_or(0)+1);
+        let backend = item["backend"].as_str().unwrap_or("");
+        let backends = entry["backends"].as_array_mut().unwrap();
+        if !backends.iter().any(|v| v.as_str()==Some(backend)) {
+            backends.push(json!(backend));
+        }
+    }
+    r["adapter_inventory"] = json!(inventory.into_values().collect::<Vec<_>>());
+    r["adapter_inventory_note"] = json!("Agrupamento por nome/vendor/device/type reportados; observacoes por backend permanecem listadas em adapters e nao equivalem necessariamente a GPUs fisicas distintas.");
     save(path, r);
 
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -199,7 +223,7 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         }
     }
     let map_error = map_result.err();
-    let passed = validation_error.is_none() && poll_error.is_none() && map_error.is_none() && mismatches==0;
+    let passed = validation_error.is_none() && poll_error.is_none() && map_error.is_none() && map_range_error.is_none() && mismatches==0;
     r["dispatch_audit"] = json!({
         "element_count":N,"workgroup_size":64,"workgroups":[N.div_ceil(64),1,1],
         "validation_error":validation_error,"poll_error":poll_error,"map_error":map_error,
@@ -213,7 +237,10 @@ async fn run(r: &mut Value, path: &PathBuf) -> Result<(), String> {
         "wgpu nao fornece memoria fisica livre/uso global de VRAM de forma portavel.",
         "A sonda valida um shader sintetico; nao compila automaticamente todos os shaders dos experimentos.",
         "A sonda nao executa CSR nem overlap resolution: esses dados devem ser adicionados em uma etapa de instrumentacao especifica.",
-        "O tempo medido inclui submissao, espera e readback; nao e uma medicao isolada do tempo de execucao na GPU."
+        "O tempo medido inclui submissao, espera e readback; nao e uma medicao isolada do tempo de execucao na GPU.",
+        "features lista recursos suportados pelo adaptador; o device foi criado sem recursos opcionais habilitados.",
+        "limits lista limites reportados pelo adaptador; o device foi solicitado com wgpu::Limits::default().",
+        "buffer_audit confirma ausencia de erro de validacao na criacao, nao reserva fisica nem consumo efetivo de VRAM."
     ]);
     save(path,r);
     if !passed {return Err("Dispatch, validacao ou readback falhou; ver dispatch_audit.".into());}
