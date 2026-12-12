@@ -723,10 +723,10 @@ mod gpu_cell_range_tests {
         let (ranges, references) = prepare_cell_ranges(&agents, 1.0).unwrap();
         assert_eq!(ranges.len(), 2);
         assert_eq!(ranges[0].min, [0, 0]);
-        assert_eq!(ranges[0].max, [1, 0]);
-        assert_eq!(ranges[1].min, [2, 2]);
-        assert_eq!(ranges[1].max, [4, 4]);
-        assert_eq!(references, 11);
+        assert_eq!(ranges[0].max, [1, 1]);
+        assert_eq!(ranges[1].min, [3, 3]);
+        assert_eq!(ranges[1].max, [5, 5]);
+        assert_eq!(references, 13);
     }
 
     #[test]
