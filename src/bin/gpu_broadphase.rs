@@ -606,3 +606,152 @@ fn map_readback<'a>(
     receiver.recv_timeout(Duration::from_secs(60))??;
     Ok(slice.get_mapped_range()?)
 }
+
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuCellRange {
+    min: [u32; 2],
+    max: [u32; 2],
+}
+
+/// Converte os AABBs circulares para coordenadas de célula relativas.
+/// O cálculo em f64 replica a semântica do SpatialHashDetector.
+fn prepare_cell_ranges(
+    agents: &[Agent],
+    cell_size: f32,
+) -> Result<(Vec<GpuCellRange>, u64), Box<dyn Error>> {
+    if !cell_size.is_finite() || cell_size <= 0.0 {
+        return Err("cell_size deve ser finito e positivo".into());
+    }
+
+    let size = f64::from(cell_size);
+    let mut absolute = Vec::with_capacity(agents.len());
+    let mut origin = [i64::MAX; 2];
+
+    for agent in agents {
+        if !agent.position.iter().all(|v| v.is_finite())
+            || !agent.radius.is_finite()
+            || agent.radius < 0.0
+        {
+            return Err("agente possui posição ou raio inválido".into());
+        }
+
+        let x = f64::from(agent.position[0]);
+        let y = f64::from(agent.position[1]);
+        let radius = f64::from(agent.radius);
+        let values = [
+            ((x - radius) / size).floor(),
+            ((y - radius) / size).floor(),
+            ((x + radius) / size).floor(),
+            ((y + radius) / size).floor(),
+        ];
+        if values.iter().any(|v| {
+            !v.is_finite() || *v < i64::MIN as f64 || *v >= i64::MAX as f64
+        }) {
+            return Err("AABB excede o intervalo de coordenadas i64".into());
+        }
+        let bounds = [
+            values[0] as i64,
+            values[1] as i64,
+            values[2] as i64,
+            values[3] as i64,
+        ];
+        origin[0] = origin[0].min(bounds[0]);
+        origin[1] = origin[1].min(bounds[1]);
+        absolute.push(bounds);
+    }
+
+    if agents.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+
+    let mut ranges = Vec::with_capacity(agents.len());
+    let mut total_references = 0u64;
+    for [min_x, min_y, max_x, max_y] in absolute {
+        let relative_min_x = min_x.checked_sub(origin[0]).ok_or("overflow no eixo x")?;
+        let relative_min_y = min_y.checked_sub(origin[1]).ok_or("overflow no eixo y")?;
+        let relative_max_x = max_x.checked_sub(origin[0]).ok_or("overflow no eixo x")?;
+        let relative_max_y = max_y.checked_sub(origin[1]).ok_or("overflow no eixo y")?;
+
+        let min_x = u32::try_from(relative_min_x)
+            .map_err(|_| "extensão do domínio excede coordenadas GPU u32")?;
+        let min_y = u32::try_from(relative_min_y)
+            .map_err(|_| "extensão do domínio excede coordenadas GPU u32")?;
+        let max_x = u32::try_from(relative_max_x)
+            .map_err(|_| "extensão do domínio excede coordenadas GPU u32")?;
+        let max_y = u32::try_from(relative_max_y)
+            .map_err(|_| "extensão do domínio excede coordenadas GPU u32")?;
+
+        let width = u64::from(max_x - min_x)
+            .checked_add(1)
+            .ok_or("overflow na largura do AABB")?;
+        let height = u64::from(max_y - min_y)
+            .checked_add(1)
+            .ok_or("overflow na altura do AABB")?;
+        let references = width
+            .checked_mul(height)
+            .ok_or("overflow na quantidade de referências do agente")?;
+        total_references = total_references
+            .checked_add(references)
+            .ok_or("overflow no total de referências agente-célula")?;
+
+        ranges.push(GpuCellRange {
+            min: [min_x, min_y],
+            max: [max_x, max_y],
+        });
+    }
+
+    Ok((ranges, total_references))
+}
+
+#[cfg(test)]
+mod gpu_cell_range_tests {
+    use super::*;
+
+    fn agent(x: f32, y: f32, radius: f32) -> Agent {
+        Agent {
+            position: [x, y],
+            velocity: [0.0, 0.0],
+            radius,
+        }
+    }
+
+    #[test]
+    fn cell_ranges_cover_varied_radii_and_negative_coordinates() {
+        let agents = [agent(-2.0, -1.0, 0.5), agent(1.0, 2.0, 1.0)];
+        let (ranges, references) = prepare_cell_ranges(&agents, 1.0).unwrap();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[0].min, [0, 0]);
+        assert_eq!(ranges[0].max, [1, 0]);
+        assert_eq!(ranges[1].min, [2, 2]);
+        assert_eq!(ranges[1].max, [4, 4]);
+        assert_eq!(references, 11);
+    }
+
+    #[test]
+    fn zero_radius_on_negative_cell_boundary_uses_floor_semantics() {
+        let agents = [agent(-1.0, -1.0, 0.0), agent(0.0, 0.0, 0.0)];
+        let (ranges, references) = prepare_cell_ranges(&agents, 1.0).unwrap();
+        assert_eq!(ranges[0].min, [0, 0]);
+        assert_eq!(ranges[0].max, [0, 0]);
+        assert_eq!(ranges[1].min, [1, 1]);
+        assert_eq!(ranges[1].max, [1, 1]);
+        assert_eq!(references, 2);
+    }
+
+    #[test]
+    fn rejects_invalid_cell_size_and_agent_data() {
+        assert!(prepare_cell_ranges(&[], 0.0).is_err());
+        assert!(prepare_cell_ranges(&[agent(0.0, 0.0, f32::NAN)], 1.0).is_err());
+    }
+
+    #[test]
+    fn rejects_cell_domain_that_cannot_fit_gpu_coordinates() {
+        let agents = [
+            agent(-1.0e30, 0.0, 0.0),
+            agent(1.0e30, 0.0, 0.0),
+        ];
+        assert!(prepare_cell_ranges(&agents, 1.0).is_err());
+    }
+}
