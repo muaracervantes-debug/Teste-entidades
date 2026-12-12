@@ -607,14 +607,28 @@ fn validate_gpu_cell_insertion(
     let head_bytes = u64::from(hash_capacity)
         .checked_mul(4)
         .ok_or("buffer hash excede u64")?;
+    let range_bytes = u64::try_from(ranges.len())
+        .ok()
+        .and_then(|count| count.checked_mul(16))
+        .ok_or("buffer de ranges excede u64")?;
+    let workgroups = u32::try_from(ranges.len())
+        .map_err(|_| "quantidade de agentes excede u32")?
+        .div_ceil(128);
     let limits = device.limits();
-    for (name, size) in [("nodes", node_bytes), ("heads", head_bytes)] {
+    for (name, size) in [
+        ("ranges", range_bytes),
+        ("nodes", node_bytes),
+        ("heads", head_bytes),
+    ] {
         if size > limits.max_buffer_size || size > u64::from(limits.max_storage_buffer_binding_size)
         {
             return Err(
                 format!("buffer {name} ({size} bytes) excede os limites do adaptador").into(),
             );
         }
+    }
+    if workgroups > limits.max_compute_workgroups_per_dimension {
+        return Err("quantidade de workgroups excede o limite do adaptador".into());
     }
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -750,7 +764,7 @@ fn validate_gpu_cell_insertion(
         });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups((ranges.len() as u32).div_ceil(128), 1, 1);
+        pass.dispatch_workgroups(workgroups, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&allocator_buffer, 0, &readback, 0, 4);
     encoder.copy_buffer_to_buffer(&overflow_buffer, 0, &readback, 4, 4);
