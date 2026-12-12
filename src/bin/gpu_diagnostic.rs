@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::PathBuf,
     sync::mpsc,
-    collections::BTreeMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use wgpu::util::DeviceExt;
