@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     error::Error,
     fs,
     path::PathBuf,
@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use wgpu::util::DeviceExt;
+use collision_lab::{collision::{BruteForceDetector, CollisionDetector, SpatialHashDetector}, core::{Agent as WorldAgent, World}};
+use glam::Vec2;
 
 const POPULATIONS: [usize; 4] = [1_000, 10_000, 50_000, 100_000];
 const WARMUPS: usize = 1;
@@ -22,6 +24,7 @@ const MAX_CANDIDATES_PER_AGENT: u32 = 72;
 struct Agent {
     position: [f32; 2],
     velocity: [f32; 2],
+    radius: f32,
 }
 
 #[derive(Serialize)]
@@ -62,6 +65,7 @@ struct PopulationResult {
     cpu_candidate_pairs: usize,
     gpu_candidate_pairs: usize,
     candidate_pairs_match: bool,
+    brute_force_match: Option<bool>,
     bucket_overflow_count: u32,
     candidate_overflow_count: u32,
     cpu_reference_ns: Vec<u128>,
@@ -129,6 +133,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 struct Agent {
                     position: vec2<f32>,
                     velocity: vec2<f32>,
+                    radius: f32,
+                    _padding: f32,
                 };
 
                 @group(0) @binding(0)
@@ -195,12 +201,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
                                 );
                                 let other = entry.x;
                                 if (all(entry_cell == neighbor_cell) && other > index) {
-                                    if (found < MAX_CANDIDATES) {
-                                        candidates[index * MAX_CANDIDATES + found] = other;
-                                    } else {
-                                        atomicAdd(&overflow[1], 1u);
+                                    let delta = agents[index].position - agents[other].position;
+                                    let radius_sum = agents[index].radius + agents[other].radius;
+                                    if (dot(delta, delta) < radius_sum * radius_sum) {
+                                        if (found < MAX_CANDIDATES) {
+                                            candidates[index * MAX_CANDIDATES + found] = other;
+                                        } else {
+                                            atomicAdd(&overflow[1], 1u);
+                                        }
+                                        found = found + 1u;
                                     }
-                                    found = found + 1u;
                                 }
                             }
                         }
@@ -263,24 +273,36 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .map(|a| GpuAgent {
                 position: a.position,
                 velocity: a.velocity,
+                radius: a.radius,
             })
             .collect();
         // Usa o mesmo numero de aquecimentos e repeticoes da GPU para evitar
         // comparar uma unica medicao fria da CPU com varias medicoes aquecidas.
+        let world = World::new(agents.iter().map(|a| {
+            WorldAgent::new(Vec2::new(a.position[0], a.position[1]), a.radius, 1.0)
+        }).collect());
+        let spatial_hash = SpatialHashDetector::new(CELL_SIZE)?;
         let mut cpu_times = Vec::with_capacity(REPETITIONS);
         let mut cpu_set = HashSet::new();
         for run_index in 0..(WARMUPS + REPETITIONS) {
             let cpu_start = Instant::now();
-            let cpu_pairs = cpu_spatial_hash_pairs(&agents);
+            let cpu_pairs = spatial_hash.detect(&world)?;
             let elapsed = cpu_start.elapsed().as_nanos();
             if run_index == WARMUPS {
-                cpu_set = cpu_pairs.into_iter().collect();
+                cpu_set = cpu_pairs.into_iter().map(|p| (p.a as u32, p.b as u32)).collect();
             }
             if run_index >= WARMUPS {
                 cpu_times.push(elapsed);
             }
         }
         let cpu_elapsed = median(&cpu_times);
+        // A referencia O(n^2) e limitada a 10k para nao inviabilizar o benchmark.
+        let brute_force_match = if population <= 10_000 {
+            let brute_pairs = BruteForceDetector.detect(&world)?;
+            let brute_set: HashSet<_> = brute_pairs.into_iter()
+                .map(|p| (p.a as u32, p.b as u32)).collect();
+            Some(brute_set == cpu_set)
+        } else { None };
 
         let agent_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("spatial-hash-agents"),
@@ -462,8 +484,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
 
         let candidate_pairs_match = cpu_set == gpu_pairs;
-        let validation_passed =
-            candidate_pairs_match && bucket_overflow == 0 && candidate_overflow == 0;
+        let validation_passed = candidate_pairs_match && brute_force_match.unwrap_or(true)
+            && bucket_overflow == 0 && candidate_overflow == 0;
         println!(
             "  CPU pares: {} | GPU pares: {} | validacao: {} | overflow: {}/{}",
             cpu_set.len(),
@@ -478,6 +500,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             cpu_candidate_pairs: cpu_set.len(),
             gpu_candidate_pairs: gpu_pairs.len(),
             candidate_pairs_match,
+            brute_force_match,
             bucket_overflow_count: bucket_overflow,
             candidate_overflow_count: candidate_overflow,
             cpu_reference_ns: cpu_times.clone(),
@@ -496,7 +519,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let report = Report {
         schema_version: 1,
         experiment: "GPU-3A: broadphase Spatial Hash",
-        methodology: "Cada entidade e inserida em uma tabela hash por celula. Um segundo dispatch consulta as nove celulas vizinhas e emite pares unicos (i, j), com j > i. Os pares GPU sao comparados exatamente com uma referencia CPU baseada nas mesmas celulas.",
+        methodology: "Agentes circulares de raio fixo sao inseridos na celula central; como o diametro maximo e menor que CELL_SIZE, qualquer sobreposicao ocorre na mesma celula ou em uma das oito vizinhas. O shader aplica o teste circular e os pares sao comparados com SpatialHashDetector; ate 10.000 agentes, tambem com BruteForceDetector. A tabela hash ainda possui capacidades fixas e reporta qualquer overflow.",
         configuration: Configuration {
             cell_size: CELL_SIZE,
             hash_table_buckets: HASH_SIZE,
@@ -536,37 +559,10 @@ fn make_agents(count: usize) -> Vec<Agent> {
             Agent {
                 position: [x, y],
                 velocity: [vx, vy],
+                radius: 0.0025,
             }
         })
         .collect()
-}
-
-fn cpu_spatial_hash_pairs(agents: &[Agent]) -> Vec<(u32, u32)> {
-    let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-    for (index, agent) in agents.iter().enumerate() {
-        let cell = (
-            (agent.position[0] / CELL_SIZE).floor() as i32,
-            (agent.position[1] / CELL_SIZE).floor() as i32,
-        );
-        cells.entry(cell).or_default().push(index as u32);
-    }
-    let mut pairs = Vec::new();
-    for (index, agent) in agents.iter().enumerate() {
-        let cx = (agent.position[0] / CELL_SIZE).floor() as i32;
-        let cy = (agent.position[1] / CELL_SIZE).floor() as i32;
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                if let Some(others) = cells.get(&(cx + dx, cy + dy)) {
-                    for &other in others {
-                        if other > index as u32 {
-                            pairs.push((index as u32, other));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    pairs
 }
 
 fn median(values: &[u128]) -> u128 {
