@@ -254,6 +254,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
 
     let mut results = Vec::new();
+    let mut validation_failure = None;
     for population in POPULATIONS {
         println!("Populacao: {population}");
         let agents = make_agents(population);
@@ -473,10 +474,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             gpu_end_to_end_median_ns: median(&gpu_times),
         });
         if !validation_passed {
-            return Err(format!(
+            validation_failure = Some(format!(
                 "Spatial Hash GPU divergiu da referencia CPU em {population} entidades"
-            )
-            .into());
+            ));
+            break;
         }
     }
 
@@ -505,6 +506,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     };
     fs::write(&output, serde_json::to_string_pretty(&report)?)?;
     println!("JSON salvo em: {}", output.display());
+    if let Some(error) = validation_failure {
+        return Err(error.into());
+    }
     println!("GPU-3A concluido.");
     Ok(())
 }
