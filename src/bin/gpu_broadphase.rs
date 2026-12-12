@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 use wgpu::util::DeviceExt;
-use collision_lab::{collision::{BruteForceDetector, CollisionDetector, SpatialHashDetector}, core::{Agent as WorldAgent, World}};
+use collision_lab::{
+    collision::{BruteForceDetector, CollisionDetector, SpatialHashDetector},
+    core::{Agent as WorldAgent, World},
+};
 use glam::Vec2;
 
 const POPULATIONS: [usize; 4] = [1_000, 10_000, 50_000, 100_000];
