@@ -265,10 +265,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 velocity: a.velocity,
             })
             .collect();
-        let cpu_start = Instant::now();
-        let cpu_pairs = cpu_spatial_hash_pairs(&agents);
-        let cpu_elapsed = cpu_start.elapsed().as_nanos();
-        let cpu_set: HashSet<(u32, u32)> = cpu_pairs.iter().copied().collect();
+        // Usa o mesmo numero de aquecimentos e repeticoes da GPU para evitar
+        // comparar uma unica medicao fria da CPU com varias medicoes aquecidas.
+        let mut cpu_times = Vec::with_capacity(REPETITIONS);
+        let mut cpu_set = HashSet::new();
+        for run_index in 0..(WARMUPS + REPETITIONS) {
+            let cpu_start = Instant::now();
+            let cpu_pairs = cpu_spatial_hash_pairs(&agents);
+            let elapsed = cpu_start.elapsed().as_nanos();
+            if run_index == WARMUPS {
+                cpu_set = cpu_pairs.into_iter().collect();
+            }
+            if run_index >= WARMUPS {
+                cpu_times.push(elapsed);
+            }
+        }
+        let cpu_elapsed = median(&cpu_times);
 
         let agent_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("spatial-hash-agents"),
@@ -468,7 +480,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             candidate_pairs_match,
             bucket_overflow_count: bucket_overflow,
             candidate_overflow_count: candidate_overflow,
-            cpu_reference_ns: vec![cpu_elapsed],
+            cpu_reference_ns: cpu_times.clone(),
             gpu_end_to_end_ns: gpu_times.clone(),
             cpu_reference_median_ns: cpu_elapsed,
             gpu_end_to_end_median_ns: median(&gpu_times),
@@ -492,7 +504,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             max_candidates_per_agent: MAX_CANDIDATES_PER_AGENT,
             warmup_runs: WARMUPS,
             measured_repetitions: REPETITIONS,
-            timing_note: "GPU end-to-end inclui zeragem dos contadores, uploads, dois dispatches, copia e readback; CPU e referencia espacial sem transferencias. Os tempos nao representam uma comparacao isolada do shader.",
+            timing_note: "CPU e GPU usam um aquecimento e cinco repeticoes; medianas sao reportadas. GPU end-to-end inclui zeragem dos contadores, uploads, dois dispatches, copia e readback; CPU e referencia espacial sem transferencias, portanto os tempos nao isolam o custo do shader.",
             overflow_policy: "Qualquer overflow de bucket ou de candidatos invalida o caso; nenhum resultado truncado e aceito.",
         },
         hardware: Hardware {
