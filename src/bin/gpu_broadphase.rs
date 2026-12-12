@@ -589,13 +589,13 @@ fn validate_gpu_cell_insertion(
     if ranges.is_empty() {
         return if expected_references == 0 { Ok(()) } else { Err("contagem inconsistente de referências".into()) };
     }
-    let node_capacity = u32::try_from(expected_references)
+    u32::try_from(expected_references)
         .map_err(|_| "quantidade de referências excede u32")?;
     let hash_capacity = expected_references
         .checked_mul(2)
         .and_then(|v| u32::try_from(v.max(2)).ok())
-        .ok_or("tabela hash excede u32")?
-        .next_power_of_two();
+        .and_then(u32::checked_next_power_of_two)
+        .ok_or("tabela hash excede u32")?;
     let node_bytes = expected_references.checked_mul(16).ok_or("buffer de nós excede u64")?;
     let head_bytes = u64::from(hash_capacity).checked_mul(4).ok_or("buffer hash excede u64")?;
     let limits = device.limits();
