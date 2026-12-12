@@ -964,8 +964,7 @@ fn prepare_cell_ranges(
 /// Célula canônica compartilhada pelos dois AABBs, usada para emitir cada par uma única vez.
 fn canonical_shared_cell(a: &GpuCellRange, b: &GpuCellRange) -> Option<[u32; 2]> {
     let cell = [a.min[0].max(b.min[0]), a.min[1].max(b.min[1])];
-    (cell[0] <= a.max[0].min(b.max[0]) && cell[1] <= a.max[1].min(b.max[1]))
-        .then_some(cell)
+    (cell[0] <= a.max[0].min(b.max[0]) && cell[1] <= a.max[1].min(b.max[1])).then_some(cell)
 }
 
 #[cfg(test)]
@@ -982,14 +981,26 @@ mod gpu_cell_range_tests {
 
     #[test]
     fn canonical_shared_cell_exists_only_for_intersecting_ranges() {
-        let a = GpuCellRange { min: [1, 2], max: [5, 7] };
-        let b = GpuCellRange { min: [3, 0], max: [8, 4] };
+        let a = GpuCellRange {
+            min: [1, 2],
+            max: [5, 7],
+        };
+        let b = GpuCellRange {
+            min: [3, 0],
+            max: [8, 4],
+        };
         assert_eq!(canonical_shared_cell(&a, &b), Some([3, 2]));
 
-        let disjoint_x = GpuCellRange { min: [6, 2], max: [9, 4] };
+        let disjoint_x = GpuCellRange {
+            min: [6, 2],
+            max: [9, 4],
+        };
         assert_eq!(canonical_shared_cell(&a, &disjoint_x), None);
 
-        let disjoint_y = GpuCellRange { min: [2, 8], max: [4, 10] };
+        let disjoint_y = GpuCellRange {
+            min: [2, 8],
+            max: [4, 10],
+        };
         assert_eq!(canonical_shared_cell(&a, &disjoint_y), None);
     }
 
