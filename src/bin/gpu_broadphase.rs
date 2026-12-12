@@ -275,7 +275,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let agents = make_agents(population);
         let (cell_ranges, expected_references) = prepare_cell_ranges(&agents, CELL_SIZE)?;
         validate_gpu_cell_insertion(&device, &queue, &cell_ranges, expected_references)?;
-        println!("  inserção multicélula: {} referências verificadas", expected_references);
+        println!(
+            "  inserção multicélula: {} referências verificadas",
+            expected_references
+        );
         let gpu_agents: Vec<GpuAgent> = agents
             .iter()
             .map(|a| GpuAgent {
@@ -569,7 +572,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuCellNode {
@@ -587,27 +589,38 @@ fn validate_gpu_cell_insertion(
     expected_references: u64,
 ) -> Result<(), Box<dyn Error>> {
     if ranges.is_empty() {
-        return if expected_references == 0 { Ok(()) } else { Err("contagem inconsistente de referências".into()) };
+        return if expected_references == 0 {
+            Ok(())
+        } else {
+            Err("contagem inconsistente de referências".into())
+        };
     }
-    u32::try_from(expected_references)
-        .map_err(|_| "quantidade de referências excede u32")?;
+    u32::try_from(expected_references).map_err(|_| "quantidade de referências excede u32")?;
     let hash_capacity = expected_references
         .checked_mul(2)
         .and_then(|v| u32::try_from(v.max(2)).ok())
         .and_then(u32::checked_next_power_of_two)
         .ok_or("tabela hash excede u32")?;
-    let node_bytes = expected_references.checked_mul(16).ok_or("buffer de nós excede u64")?;
-    let head_bytes = u64::from(hash_capacity).checked_mul(4).ok_or("buffer hash excede u64")?;
+    let node_bytes = expected_references
+        .checked_mul(16)
+        .ok_or("buffer de nós excede u64")?;
+    let head_bytes = u64::from(hash_capacity)
+        .checked_mul(4)
+        .ok_or("buffer hash excede u64")?;
     let limits = device.limits();
     for (name, size) in [("nodes", node_bytes), ("heads", head_bytes)] {
-        if size > limits.max_buffer_size || size > u64::from(limits.max_storage_buffer_binding_size) {
-            return Err(format!("buffer {name} ({size} bytes) excede os limites do adaptador").into());
+        if size > limits.max_buffer_size || size > u64::from(limits.max_storage_buffer_binding_size)
+        {
+            return Err(
+                format!("buffer {name} ({size} bytes) excede os limites do adaptador").into(),
+            );
         }
     }
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("gpu3a-multicell-insert-shader"),
-        source: wgpu::ShaderSource::Wgsl(r#"
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
             struct CellRange { min: vec2<u32>, max: vec2<u32> };
             struct CellNode { agent: u32, cell_x: u32, cell_y: u32, next: u32 };
             @group(0) @binding(0) var<storage, read> ranges: array<CellRange>;
@@ -644,7 +657,9 @@ fn validate_gpu_cell_insertion(
                     y = y + 1u;
                 }
             }
-        "#.into()),
+        "#
+            .into(),
+        ),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("gpu3a-multicell-insert-pipeline"),
@@ -686,17 +701,36 @@ fn validate_gpu_cell_insertion(
         label: Some("gpu3a-multicell-insert-bind-group"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: range_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: heads_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: nodes_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: allocator_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: overflow_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: range_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: heads_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: nodes_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: allocator_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: overflow_buffer.as_entire_binding(),
+            },
         ],
     });
 
     let nodes_offset = 8u64;
-    let heads_offset = nodes_offset.checked_add(node_bytes).ok_or("offset de readback excede u64")?;
-    let readback_size = heads_offset.checked_add(head_bytes).ok_or("readback excede u64")?;
+    let heads_offset = nodes_offset
+        .checked_add(node_bytes)
+        .ok_or("offset de readback excede u64")?;
+    let readback_size = heads_offset
+        .checked_add(head_bytes)
+        .ok_or("readback excede u64")?;
     if readback_size > limits.max_buffer_size {
         return Err("readback excede o limite máximo de buffer do adaptador".into());
     }
@@ -765,7 +799,9 @@ fn validate_gpu_cell_insertion(
         while node != u32::MAX {
             let index = node as usize;
             if index >= visited.len() || visited[index] {
-                return Err("lista encadeada hash contém índice inválido, ciclo ou nó repetido".into());
+                return Err(
+                    "lista encadeada hash contém índice inválido, ciclo ou nó repetido".into(),
+                );
             }
             visited[index] = true;
             let offset = nodes_offset as usize + index * 16;
