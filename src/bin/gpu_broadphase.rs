@@ -1,3 +1,8 @@
+use collision_lab::{
+    collision::{BruteForceDetector, CollisionDetector, SpatialHashDetector},
+    core::{Agent as WorldAgent, World},
+};
+use glam::Vec2;
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -8,11 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 use wgpu::util::DeviceExt;
-use collision_lab::{
-    collision::{BruteForceDetector, CollisionDetector, SpatialHashDetector},
-    core::{Agent as WorldAgent, World},
-};
-use glam::Vec2;
 
 const POPULATIONS: [usize; 4] = [1_000, 10_000, 50_000, 100_000];
 const WARMUPS: usize = 1;
@@ -284,9 +284,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             .collect();
         // Usa o mesmo numero de aquecimentos e repeticoes da GPU para evitar
         // comparar uma unica medicao fria da CPU com varias medicoes aquecidas.
-        let world = World::new(agents.iter().map(|a| {
-            WorldAgent::new(Vec2::new(a.position[0], a.position[1]), a.radius, 1.0)
-        }).collect());
+        let world = World::new(
+            agents
+                .iter()
+                .map(|a| WorldAgent::new(Vec2::new(a.position[0], a.position[1]), a.radius, 1.0))
+                .collect(),
+        );
         let spatial_hash = SpatialHashDetector::new(CELL_SIZE)?;
         let mut cpu_times = Vec::with_capacity(REPETITIONS);
         let mut cpu_set = HashSet::new();
@@ -295,7 +298,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let cpu_pairs = spatial_hash.detect(&world)?;
             let elapsed = cpu_start.elapsed().as_nanos();
             if run_index == WARMUPS {
-                cpu_set = cpu_pairs.into_iter().map(|p| (p.a as u32, p.b as u32)).collect();
+                cpu_set = cpu_pairs
+                    .into_iter()
+                    .map(|p| (p.a as u32, p.b as u32))
+                    .collect();
             }
             if run_index >= WARMUPS {
                 cpu_times.push(elapsed);
@@ -305,10 +311,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         // A referencia O(n^2) e limitada a 10k para nao inviabilizar o benchmark.
         let brute_force_match = if population <= 10_000 {
             let brute_pairs = BruteForceDetector.detect(&world)?;
-            let brute_set: HashSet<_> = brute_pairs.into_iter()
-                .map(|p| (p.a as u32, p.b as u32)).collect();
+            let brute_set: HashSet<_> = brute_pairs
+                .into_iter()
+                .map(|p| (p.a as u32, p.b as u32))
+                .collect();
             Some(brute_set == cpu_set)
-        } else { None };
+        } else {
+            None
+        };
 
         let agent_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("spatial-hash-agents"),
@@ -490,8 +500,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
 
         let candidate_pairs_match = cpu_set == gpu_pairs;
-        let validation_passed = candidate_pairs_match && brute_force_match.unwrap_or(true)
-            && bucket_overflow == 0 && candidate_overflow == 0;
+        let validation_passed = candidate_pairs_match
+            && brute_force_match.unwrap_or(true)
+            && bucket_overflow == 0
+            && candidate_overflow == 0;
         println!(
             "  CPU pares: {} | GPU pares: {} | validacao: {} | overflow: {}/{}",
             cpu_set.len(),
