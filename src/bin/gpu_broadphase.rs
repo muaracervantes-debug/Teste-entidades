@@ -79,6 +79,8 @@ struct PopulationResult {
 struct GpuAgent {
     position: [f32; 2],
     velocity: [f32; 2],
+    radius: f32,
+    padding: f32,
 }
 
 fn main() {
@@ -274,6 +276,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 position: a.position,
                 velocity: a.velocity,
                 radius: a.radius,
+                padding: 0.0,
             })
             .collect();
         // Usa o mesmo numero de aquecimentos e repeticoes da GPU para evitar
