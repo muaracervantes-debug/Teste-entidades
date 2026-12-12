@@ -148,4 +148,62 @@ mod tests {
             DetectionError::InvalidCellSize
         );
     }
+
+    #[test]
+    fn handles_pairs_sharing_multiple_cells_without_duplicates() {
+        let world = World::new(vec![
+            Agent::new(Vec2::new(0.0, 0.0), 4.0, 1.0),
+            Agent::new(Vec2::new(1.0, 0.5), 4.0, 1.0),
+            Agent::new(Vec2::new(30.0, 30.0), 0.25, 1.0),
+        ]);
+
+        for cell_size in [0.5, 1.0, 2.0, 8.0] {
+            let actual = SpatialHashDetector::new(cell_size)
+                .unwrap()
+                .detect(&world)
+                .unwrap();
+            assert_eq!(actual, vec![CollisionPair { a: 0, b: 1 }]);
+        }
+    }
+
+    #[test]
+    fn handles_cell_boundaries_and_exact_tangency() {
+        let world = World::new(vec![
+            Agent::new(Vec2::new(-1.0, 0.0), 1.0, 1.0),
+            Agent::new(Vec2::new(1.0, 0.0), 1.0, 1.0),
+            Agent::new(Vec2::new(0.999, 0.0), 1.0, 1.0),
+            Agent::new(Vec2::new(0.0, 0.0), 0.0, 1.0),
+        ]);
+
+        for cell_size in [0.25, 1.0, 2.0] {
+            assert_matches_reference(&world, cell_size);
+        }
+    }
+
+    #[test]
+    fn handles_zero_radius_and_negative_cell_boundaries() {
+        let world = World::new(vec![
+            Agent::new(Vec2::new(-2.0, -2.0), 0.0, 1.0),
+            Agent::new(Vec2::new(-2.0, -2.0), 0.5, 1.0),
+            Agent::new(Vec2::new(-1.5, -2.0), 0.0, 1.0),
+            Agent::new(Vec2::new(-1.499, -2.0), 0.0, 1.0),
+        ]);
+
+        for cell_size in [0.001, 0.5, 1.0] {
+            assert_matches_reference(&world, cell_size);
+        }
+    }
+
+    #[test]
+    fn handles_large_aabbs_across_many_cells() {
+        let world = World::new(vec![
+            Agent::new(Vec2::new(-25.0, 10.0), 40.0, 1.0),
+            Agent::new(Vec2::new(14.0, 10.0), 1.5, 1.0),
+            Agent::new(Vec2::new(100.0, 10.0), 2.0, 1.0),
+        ]);
+
+        for cell_size in [0.5, 3.0, 16.0, 64.0] {
+            assert_matches_reference(&world, cell_size);
+        }
+    }
 }
