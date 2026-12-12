@@ -607,7 +607,6 @@ fn map_readback<'a>(
     Ok(slice.get_mapped_range()?)
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuCellRange {
@@ -646,9 +645,10 @@ fn prepare_cell_ranges(
             ((x + radius) / size).floor(),
             ((y + radius) / size).floor(),
         ];
-        if values.iter().any(|v| {
-            !v.is_finite() || *v < i64::MIN as f64 || *v >= i64::MAX as f64
-        }) {
+        if values
+            .iter()
+            .any(|v| !v.is_finite() || *v < i64::MIN as f64 || *v >= i64::MAX as f64)
+        {
             return Err("AABB excede o intervalo de coordenadas i64".into());
         }
         let bounds = [
@@ -748,10 +748,7 @@ mod gpu_cell_range_tests {
 
     #[test]
     fn rejects_cell_domain_that_cannot_fit_gpu_coordinates() {
-        let agents = [
-            agent(-1.0e30, 0.0, 0.0),
-            agent(1.0e30, 0.0, 0.0),
-        ];
+        let agents = [agent(-1.0e30, 0.0, 0.0), agent(1.0e30, 0.0, 0.0)];
         assert!(prepare_cell_ranges(&agents, 1.0).is_err());
     }
 }
