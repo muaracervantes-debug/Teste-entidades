@@ -621,9 +621,8 @@ fn validate_gpu_cell_insertion(
         .and_then(|v| u32::try_from(v.max(2)).ok())
         .and_then(u32::checked_next_power_of_two)
         .ok_or("tabela hash excede u32")?;
-    let hash_capacity_usize = usize::try_from(hash_capacity)
-        .map_err(|_| "tamanho hash excede usize")?;
-    let nodes_offset_usize = usize::try_from(8u64).map_err(|_| "offset de nós excede usize")?;
+    let hash_capacity_usize =
+        usize::try_from(hash_capacity).map_err(|_| "tamanho hash excede usize")?;
     let node_bytes = expected_references
         .checked_mul(16)
         .ok_or("buffer de nós excede u64")?;
@@ -802,8 +801,10 @@ fn validate_gpu_cell_insertion(
         return Err(format!("inserção GPU inconsistente: {allocated}/{expected_references} nós, overflow={overflow_count}").into());
     }
 
-    let nodes_offset_usize = usize::try_from(nodes_offset).map_err(|_| "offset de nós excede usize")?;
-    let heads_offset_usize = usize::try_from(heads_offset).map_err(|_| "offset hash excede usize")?;
+    let nodes_offset_usize =
+        usize::try_from(nodes_offset).map_err(|_| "offset de nós excede usize")?;
+    let heads_offset_usize =
+        usize::try_from(heads_offset).map_err(|_| "offset hash excede usize")?;
     let mut expected = HashSet::with_capacity(expected_references_usize);
     for (agent_index, range) in ranges.iter().enumerate() {
         for y in range.min[1]..=range.max[1] {
@@ -836,7 +837,11 @@ fn validate_gpu_cell_insertion(
     let mut visited = vec![false; expected_references_usize];
     for bucket in 0..hash_capacity_usize {
         let offset = heads_offset_usize
-            .checked_add(bucket.checked_mul(4).ok_or("offset de bucket excede usize")?)
+            .checked_add(
+                bucket
+                    .checked_mul(4)
+                    .ok_or("offset de bucket excede usize")?,
+            )
             .ok_or("offset de bucket excede usize")?;
         let mut node = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
         while node != u32::MAX {
