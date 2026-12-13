@@ -826,7 +826,7 @@ fn validate_gpu_cell_insertion(
         return Err("referências agente-célula da GPU diferem dos AABBs calculados na CPU".into());
     }
 
-    let mut visited = vec![false; expected_references as usize];
+    let mut visited = vec![false; expected_references_usize];
     for bucket in 0..usize::try_from(hash_capacity).map_err(|_| "tamanho hash excede usize")? {
         let offset = heads_offset as usize + bucket * 4;
         let mut node = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
