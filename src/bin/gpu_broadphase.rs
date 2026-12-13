@@ -1058,6 +1058,8 @@ fn validate_gpu_cell_insertion(
             @group(0) @binding(3) var<storage, read> nodes: array<CellNode>;
             @group(0) @binding(4) var<storage, read> offsets: array<u32>;
             @group(0) @binding(5) var<storage, read_write> pairs: array<vec2<u32>>;
+            @group(0) @binding(6) var<storage, read> counts: array<u32>;
+            @group(0) @binding(7) var<storage, read_write> overflow: atomic<u32>;
 
             fn cell_hash(x: u32, y: u32) -> u32 {
                 return ((x * 73856093u) ^ (y * 19349663u)) % arrayLength(&heads);
@@ -1069,6 +1071,7 @@ fn validate_gpu_cell_insertion(
                 if (agent >= arrayLength(&agents)) { return; }
                 let bounds = ranges[agent];
                 var written = 0u;
+                let expected_count = counts[agent];
                 var y = bounds.min.y;
                 loop {
                     var x = bounds.min.x;
@@ -1086,7 +1089,11 @@ fn validate_gpu_cell_insertion(
                                     let delta = agents[agent].position - agents[entry.agent].position;
                                     let radius_sum = agents[agent].radius + agents[entry.agent].radius;
                                     if (dot(delta, delta) < radius_sum * radius_sum) {
-                                        pairs[offsets[agent] + written] = vec2<u32>(agent, entry.agent);
+                                        if (written < expected_count) {
+                                            pairs[offsets[agent] + written] = vec2<u32>(agent, entry.agent);
+                                        } else {
+                                            atomicAdd(&overflow, 1u);
+                                        }
                                         written = written + 1u;
                                     }
                                 }
@@ -1098,6 +1105,9 @@ fn validate_gpu_cell_insertion(
                     }
                     if (y == bounds.max.y) { break; }
                     y = y + 1u;
+                }
+                if (written != expected_count) {
+                    atomicAdd(&overflow, 1u);
                 }
             }
             "#
@@ -1140,7 +1150,26 @@ fn validate_gpu_cell_insertion(
                 binding: 5,
                 resource: pairs_buffer.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: counts_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: write_overflow_buffer.as_entire_binding(),
+            },
         ],
+    });
+    let write_overflow_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gpu3a-pair-write-overflow"),
+        contents: bytemuck::cast_slice(&[0u32]),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let write_overflow_readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu3a-pair-write-overflow-readback"),
+        size: 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
     });
     let pairs_readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("gpu3a-pairs-readback"),
@@ -1163,8 +1192,23 @@ fn validate_gpu_cell_insertion(
     if pair_bytes > 0 {
         write_encoder.copy_buffer_to_buffer(&pairs_buffer, 0, &pairs_readback, 0, pair_bytes);
     }
+    write_encoder.copy_buffer_to_buffer(
+        &write_overflow_buffer,
+        0,
+        &write_overflow_readback,
+        0,
+        4,
+    );
     let write_submission = queue.submit([write_encoder.finish()]);
     let pairs_mapped = map_readback(device, &pairs_readback, write_submission)?;
+    let overflow_submission = queue.submit([]);
+    let overflow_mapped = map_readback(device, &write_overflow_readback, overflow_submission)?;
+    let write_overflow = u32::from_le_bytes(overflow_mapped[0..4].try_into()?);
+    drop(overflow_mapped);
+    write_overflow_readback.unmap();
+    if write_overflow != 0 {
+        return Err(format!("shader de escrita GPU-3A divergiu das contagens: overflow={write_overflow}").into());
+    }
     let mut result =
         HashSet::with_capacity(usize::try_from(total_pairs).map_err(|_| "pares excedem usize")?);
     for index in 0..usize::try_from(total_pairs).map_err(|_| "pares excedem usize")? {
