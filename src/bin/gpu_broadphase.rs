@@ -614,6 +614,8 @@ fn validate_gpu_cell_insertion(
         return Err("contagem inconsistente de referências".into());
     }
     u32::try_from(expected_references).map_err(|_| "quantidade de referências excede u32")?;
+    let expected_references_usize = usize::try_from(expected_references)
+        .map_err(|_| "quantidade de referências excede usize")?;
     let hash_capacity = expected_references
         .checked_mul(2)
         .and_then(|v| u32::try_from(v.max(2)).ok())
@@ -797,7 +799,7 @@ fn validate_gpu_cell_insertion(
         return Err(format!("inserção GPU inconsistente: {allocated}/{expected_references} nós, overflow={overflow_count}").into());
     }
 
-    let mut expected = HashSet::with_capacity(expected_references as usize);
+    let mut expected = HashSet::with_capacity(expected_references_usize);
     for (agent_index, range) in ranges.iter().enumerate() {
         for y in range.min[1]..=range.max[1] {
             for x in range.min[0]..=range.max[0] {
@@ -805,9 +807,9 @@ fn validate_gpu_cell_insertion(
             }
         }
     }
-    let mut actual = HashSet::with_capacity(expected_references as usize);
-    let mut next_indices = Vec::with_capacity(expected_references as usize);
-    for index in 0..expected_references as usize {
+    let mut actual = HashSet::with_capacity(expected_references_usize);
+    let mut next_indices = Vec::with_capacity(expected_references_usize);
+    for index in 0..expected_references_usize {
         let offset = nodes_offset as usize + index * 16;
         let node = (
             u32::from_le_bytes(bytes[offset..offset + 4].try_into()?),
@@ -825,7 +827,7 @@ fn validate_gpu_cell_insertion(
     }
 
     let mut visited = vec![false; expected_references as usize];
-    for bucket in 0..hash_capacity as usize {
+    for bucket in 0..usize::try_from(hash_capacity).map_err(|_| "tamanho hash excede usize")? {
         let offset = heads_offset as usize + bucket * 4;
         let mut node = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
         while node != u32::MAX {
@@ -868,9 +870,13 @@ fn validate_gpu_cell_insertion(
         contents: bytemuck::cast_slice(&gpu_agents),
         usage: wgpu::BufferUsages::STORAGE,
     });
+    let count_bytes = u64::try_from(agents.len())
+        .ok()
+        .and_then(|count| count.checked_mul(4))
+        .ok_or("buffer de contagens excede u64")?;
     let counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("gpu3a-pair-counts"),
-        size: range_bytes.max(4) / 4,
+        size: count_bytes.max(4),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
@@ -968,7 +974,7 @@ fn validate_gpu_cell_insertion(
     });
     let counts_readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("gpu3a-counts-readback"),
-        size: range_bytes.max(4) / 4,
+        size: count_bytes.max(4),
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -984,13 +990,7 @@ fn validate_gpu_cell_insertion(
         pass.set_bind_group(0, &count_bind_group, &[]);
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
-    count_encoder.copy_buffer_to_buffer(
-        &counts_buffer,
-        0,
-        &counts_readback,
-        0,
-        range_bytes.max(4) / 4,
-    );
+    count_encoder.copy_buffer_to_buffer(&counts_buffer, 0, &counts_readback, 0, count_bytes);
     let count_submission = queue.submit([count_encoder.finish()]);
     let counts_mapped = map_readback(device, &counts_readback, count_submission)?;
     let mut offsets = Vec::with_capacity(agents.len());
@@ -1002,6 +1002,9 @@ fn validate_gpu_cell_insertion(
         total_pairs = total_pairs
             .checked_add(u64::from(count))
             .ok_or("overflow na contagem de pares")?;
+        if total_pairs > u64::from(u32::MAX) {
+            return Err("quantidade total de pares excede os offsets u32 da GPU".into());
+        }
     }
     drop(counts_mapped);
     counts_readback.unmap();
