@@ -274,8 +274,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!("Populacao: {population}");
         let agents = make_agents(population);
         let (cell_ranges, expected_references) = prepare_cell_ranges(&agents, CELL_SIZE)?;
-        let gpu3a_pairs =
-            validate_gpu_cell_insertion(&device, &queue, &agents, &cell_ranges, expected_references)?;
+        let gpu3a_pairs = validate_gpu_cell_insertion(
+            &device,
+            &queue,
+            &agents,
+            &cell_ranges,
+            expected_references,
+        )?;
         println!(
             "  inserção multicélula: {} referências verificadas",
             expected_references
@@ -319,9 +324,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let extra = gpu3a_pairs.difference(&cpu_set).count();
             return Err(format!(
                 "GPU-3A divergiu do SpatialHashDetector: {missing} pares ausentes, {extra} extras"
-            ).into());
+            )
+            .into());
         }
-        println!("  consulta GPU-3A: {} pares exatos verificados", gpu3a_pairs.len());
+        println!(
+            "  consulta GPU-3A: {} pares exatos verificados",
+            gpu3a_pairs.len()
+        );
         let cpu_elapsed = median(&cpu_times);
         // A referencia O(n^2) e limitada a 10k para nao inviabilizar o benchmark.
         let brute_force_match = if population <= 10_000 {
@@ -935,11 +944,26 @@ fn validate_gpu_cell_insertion(
         label: Some("gpu3a-pair-count-bind-group"),
         layout: &count_pipeline.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: agents_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: range_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: heads_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: nodes_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: counts_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: agents_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: range_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: heads_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: nodes_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: counts_buffer.as_entire_binding(),
+            },
         ],
     });
     let counts_readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -960,7 +984,13 @@ fn validate_gpu_cell_insertion(
         pass.set_bind_group(0, &count_bind_group, &[]);
         pass.dispatch_workgroups(workgroups, 1, 1);
     }
-    count_encoder.copy_buffer_to_buffer(&counts_buffer, 0, &counts_readback, 0, range_bytes.max(4) / 4);
+    count_encoder.copy_buffer_to_buffer(
+        &counts_buffer,
+        0,
+        &counts_readback,
+        0,
+        range_bytes.max(4) / 4,
+    );
     let count_submission = queue.submit([count_encoder.finish()]);
     let counts_mapped = map_readback(device, &counts_readback, count_submission)?;
     let mut offsets = Vec::with_capacity(agents.len());
@@ -969,15 +999,21 @@ fn validate_gpu_cell_insertion(
         let offset = index * 4;
         let count = u32::from_le_bytes(counts_mapped[offset..offset + 4].try_into()?);
         offsets.push(u32::try_from(total_pairs).map_err(|_| "pares excedem u32")?);
-        total_pairs = total_pairs.checked_add(u64::from(count)).ok_or("overflow na contagem de pares")?;
+        total_pairs = total_pairs
+            .checked_add(u64::from(count))
+            .ok_or("overflow na contagem de pares")?;
     }
     drop(counts_mapped);
     counts_readback.unmap();
-    let pair_bytes = total_pairs.checked_mul(8).ok_or("buffer de pares excede u64")?;
+    let pair_bytes = total_pairs
+        .checked_mul(8)
+        .ok_or("buffer de pares excede u64")?;
     if pair_bytes > limits.max_buffer_size
         || pair_bytes > u64::from(limits.max_storage_buffer_binding_size)
     {
-        return Err(format!("buffer de pares ({pair_bytes} bytes) excede os limites do adaptador").into());
+        return Err(
+            format!("buffer de pares ({pair_bytes} bytes) excede os limites do adaptador").into(),
+        );
     }
     let offsets_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gpu3a-pair-offsets"),
@@ -1061,12 +1097,30 @@ fn validate_gpu_cell_insertion(
         label: Some("gpu3a-pair-write-bind-group"),
         layout: &write_pipeline.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: agents_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: range_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: heads_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: nodes_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: offsets_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: pairs_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: agents_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: range_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: heads_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: nodes_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: offsets_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: pairs_buffer.as_entire_binding(),
+            },
         ],
     });
     let pairs_readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1092,7 +1146,8 @@ fn validate_gpu_cell_insertion(
     }
     let write_submission = queue.submit([write_encoder.finish()]);
     let pairs_mapped = map_readback(device, &pairs_readback, write_submission)?;
-    let mut result = HashSet::with_capacity(usize::try_from(total_pairs).map_err(|_| "pares excedem usize")?);
+    let mut result =
+        HashSet::with_capacity(usize::try_from(total_pairs).map_err(|_| "pares excedem usize")?);
     for index in 0..usize::try_from(total_pairs).map_err(|_| "pares excedem usize")? {
         let offset = index * 8;
         let pair = (
