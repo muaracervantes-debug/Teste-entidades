@@ -1201,8 +1201,7 @@ fn validate_gpu_cell_insertion(
     );
     let write_submission = queue.submit([write_encoder.finish()]);
     let pairs_mapped = map_readback(device, &pairs_readback, write_submission)?;
-    let overflow_submission = queue.submit([]);
-    let overflow_mapped = map_readback(device, &write_overflow_readback, overflow_submission)?;
+    let overflow_mapped = map_readback(device, &write_overflow_readback, None)?;
     let write_overflow = u32::from_le_bytes(overflow_mapped[0..4].try_into()?);
     drop(overflow_mapped);
     write_overflow_readback.unmap();
