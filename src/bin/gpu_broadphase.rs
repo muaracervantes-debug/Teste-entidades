@@ -274,7 +274,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!("Populacao: {population}");
         let agents = make_agents(population);
         let (cell_ranges, expected_references) = prepare_cell_ranges(&agents, CELL_SIZE)?;
-        validate_gpu_cell_insertion(&device, &queue, &cell_ranges, expected_references)?;
+        let gpu3a_pairs =
+            validate_gpu_cell_insertion(&device, &queue, &agents, &cell_ranges, expected_references)?;
         println!(
             "  inserção multicélula: {} referências verificadas",
             expected_references
@@ -313,6 +314,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 cpu_times.push(elapsed);
             }
         }
+        if gpu3a_pairs != cpu_set {
+            let missing = cpu_set.difference(&gpu3a_pairs).count();
+            let extra = gpu3a_pairs.difference(&cpu_set).count();
+            return Err(format!(
+                "GPU-3A divergiu do SpatialHashDetector: {missing} pares ausentes, {extra} extras"
+            ).into());
+        }
+        println!("  consulta GPU-3A: {} pares exatos verificados", gpu3a_pairs.len());
         let cpu_elapsed = median(&cpu_times);
         // A referencia O(n^2) e limitada a 10k para nao inviabilizar o benchmark.
         let brute_force_match = if population <= 10_000 {
@@ -585,14 +594,15 @@ struct GpuCellNode {
 fn validate_gpu_cell_insertion(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    agents: &[Agent],
     ranges: &[GpuCellRange],
     expected_references: u64,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<HashSet<(u32, u32)>, Box<dyn Error>> {
     if ranges.is_empty() {
         return if expected_references == 0 {
-            Ok(())
+            return Ok(HashSet::new());
         } else {
-            Err("contagem inconsistente de referências".into())
+            return Err("contagem inconsistente de referências".into());
         };
     }
     u32::try_from(expected_references).map_err(|_| "quantidade de referências excede u32")?;
@@ -833,7 +843,273 @@ fn validate_gpu_cell_insertion(
     }
     drop(mapped);
     readback.unmap();
-    Ok(())
+
+    // A consulta ocorre em dispatches separados da inserção: todas as escritas
+    // dos nós estão concluídas antes de qualquer leitura das listas encadeadas.
+    let gpu_agents: Vec<GpuAgent> = agents
+        .iter()
+        .map(|agent| GpuAgent {
+            position: agent.position,
+            velocity: agent.velocity,
+            radius: agent.radius,
+            padding: 0.0,
+        })
+        .collect();
+    let agents_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gpu3a-query-agents"),
+        contents: bytemuck::cast_slice(&gpu_agents),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu3a-pair-counts"),
+        size: range_bytes.max(4) / 4,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let query_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("gpu3a-pair-count-shader"),
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
+            struct Agent { position: vec2<f32>, velocity: vec2<f32>, radius: f32, padding: f32 };
+            struct CellRange { min: vec2<u32>, max: vec2<u32> };
+            struct CellNode { agent: u32, cell_x: u32, cell_y: u32, next: u32 };
+            @group(0) @binding(0) var<storage, read> agents: array<Agent>;
+            @group(0) @binding(1) var<storage, read> ranges: array<CellRange>;
+            @group(0) @binding(2) var<storage, read> heads: array<atomic<u32>>;
+            @group(0) @binding(3) var<storage, read> nodes: array<CellNode>;
+            @group(0) @binding(4) var<storage, read_write> counts: array<u32>;
+
+            fn cell_hash(x: u32, y: u32) -> u32 {
+                return ((x * 73856093u) ^ (y * 19349663u)) % arrayLength(&heads);
+            }
+
+            @compute @workgroup_size(128)
+            fn count_pairs(@builtin(global_invocation_id) id: vec3<u32>) {
+                let agent = id.x;
+                if (agent >= arrayLength(&agents)) { return; }
+                let bounds = ranges[agent];
+                var count = 0u;
+                var y = bounds.min.y;
+                loop {
+                    var x = bounds.min.x;
+                    loop {
+                        let bucket = cell_hash(x, y);
+                        var node = atomicLoad(&heads[bucket]);
+                        loop {
+                            if (node == 0xffffffffu) { break; }
+                            let entry = nodes[node];
+                            if (entry.cell_x == x && entry.cell_y == y && entry.agent > agent) {
+                                let other_bounds = ranges[entry.agent];
+                                let canonical_x = max(bounds.min.x, other_bounds.min.x);
+                                let canonical_y = max(bounds.min.y, other_bounds.min.y);
+                                if (x == canonical_x && y == canonical_y) {
+                                    let delta = agents[agent].position - agents[entry.agent].position;
+                                    let radius_sum = agents[agent].radius + agents[entry.agent].radius;
+                                    if (dot(delta, delta) < radius_sum * radius_sum) {
+                                        count = count + 1u;
+                                    }
+                                }
+                            }
+                            node = entry.next;
+                        }
+                        if (x == bounds.max.x) { break; }
+                        x = x + 1u;
+                    }
+                    if (y == bounds.max.y) { break; }
+                    y = y + 1u;
+                }
+                counts[agent] = count;
+            }
+            "#
+            .into(),
+        ),
+    });
+    let count_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("gpu3a-pair-count-pipeline"),
+        layout: None,
+        module: &query_shader,
+        entry_point: Some("count_pairs"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let count_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("gpu3a-pair-count-bind-group"),
+        layout: &count_pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: agents_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: range_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: heads_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: nodes_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: counts_buffer.as_entire_binding() },
+        ],
+    });
+    let counts_readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu3a-counts-readback"),
+        size: range_bytes.max(4) / 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut count_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("gpu3a-count-encoder"),
+    });
+    {
+        let mut pass = count_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gpu3a-count-pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&count_pipeline);
+        pass.set_bind_group(0, &count_bind_group, &[]);
+        pass.dispatch_workgroups(workgroups, 1, 1);
+    }
+    count_encoder.copy_buffer_to_buffer(&counts_buffer, 0, &counts_readback, 0, range_bytes.max(4) / 4);
+    let count_submission = queue.submit([count_encoder.finish()]);
+    let counts_mapped = map_readback(device, &counts_readback, count_submission)?;
+    let mut offsets = Vec::with_capacity(agents.len());
+    let mut total_pairs = 0u64;
+    for index in 0..agents.len() {
+        let offset = index * 4;
+        let count = u32::from_le_bytes(counts_mapped[offset..offset + 4].try_into()?);
+        offsets.push(u32::try_from(total_pairs).map_err(|_| "pares excedem u32")?);
+        total_pairs = total_pairs.checked_add(u64::from(count)).ok_or("overflow na contagem de pares")?;
+    }
+    drop(counts_mapped);
+    counts_readback.unmap();
+    let pair_bytes = total_pairs.checked_mul(8).ok_or("buffer de pares excede u64")?;
+    if pair_bytes > limits.max_buffer_size
+        || pair_bytes > u64::from(limits.max_storage_buffer_binding_size)
+    {
+        return Err(format!("buffer de pares ({pair_bytes} bytes) excede os limites do adaptador").into());
+    }
+    let offsets_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gpu3a-pair-offsets"),
+        contents: bytemuck::cast_slice(&offsets),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let pairs_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu3a-pairs"),
+        size: pair_bytes.max(8),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let write_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("gpu3a-pair-write-shader"),
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
+            struct Agent { position: vec2<f32>, velocity: vec2<f32>, radius: f32, padding: f32 };
+            struct CellRange { min: vec2<u32>, max: vec2<u32> };
+            struct CellNode { agent: u32, cell_x: u32, cell_y: u32, next: u32 };
+            @group(0) @binding(0) var<storage, read> agents: array<Agent>;
+            @group(0) @binding(1) var<storage, read> ranges: array<CellRange>;
+            @group(0) @binding(2) var<storage, read> heads: array<atomic<u32>>;
+            @group(0) @binding(3) var<storage, read> nodes: array<CellNode>;
+            @group(0) @binding(4) var<storage, read> offsets: array<u32>;
+            @group(0) @binding(5) var<storage, read_write> pairs: array<vec2<u32>>;
+
+            fn cell_hash(x: u32, y: u32) -> u32 {
+                return ((x * 73856093u) ^ (y * 19349663u)) % arrayLength(&heads);
+            }
+
+            @compute @workgroup_size(128)
+            fn write_pairs(@builtin(global_invocation_id) id: vec3<u32>) {
+                let agent = id.x;
+                if (agent >= arrayLength(&agents)) { return; }
+                let bounds = ranges[agent];
+                var written = 0u;
+                var y = bounds.min.y;
+                loop {
+                    var x = bounds.min.x;
+                    loop {
+                        let bucket = cell_hash(x, y);
+                        var node = atomicLoad(&heads[bucket]);
+                        loop {
+                            if (node == 0xffffffffu) { break; }
+                            let entry = nodes[node];
+                            if (entry.cell_x == x && entry.cell_y == y && entry.agent > agent) {
+                                let other_bounds = ranges[entry.agent];
+                                let canonical_x = max(bounds.min.x, other_bounds.min.x);
+                                let canonical_y = max(bounds.min.y, other_bounds.min.y);
+                                if (x == canonical_x && y == canonical_y) {
+                                    let delta = agents[agent].position - agents[entry.agent].position;
+                                    let radius_sum = agents[agent].radius + agents[entry.agent].radius;
+                                    if (dot(delta, delta) < radius_sum * radius_sum) {
+                                        pairs[offsets[agent] + written] = vec2<u32>(agent, entry.agent);
+                                        written = written + 1u;
+                                    }
+                                }
+                            }
+                            node = entry.next;
+                        }
+                        if (x == bounds.max.x) { break; }
+                        x = x + 1u;
+                    }
+                    if (y == bounds.max.y) { break; }
+                    y = y + 1u;
+                }
+            }
+            "#
+            .into(),
+        ),
+    });
+    let write_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("gpu3a-pair-write-pipeline"),
+        layout: None,
+        module: &write_shader,
+        entry_point: Some("write_pairs"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let write_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("gpu3a-pair-write-bind-group"),
+        layout: &write_pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: agents_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: range_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: heads_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 3, resource: nodes_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 4, resource: offsets_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 5, resource: pairs_buffer.as_entire_binding() },
+        ],
+    });
+    let pairs_readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gpu3a-pairs-readback"),
+        size: pair_bytes.max(8),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut write_encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("gpu3a-pair-write-encoder"),
+    });
+    {
+        let mut pass = write_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("gpu3a-pair-write-pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&write_pipeline);
+        pass.set_bind_group(0, &write_bind_group, &[]);
+        pass.dispatch_workgroups(workgroups, 1, 1);
+    }
+    if pair_bytes > 0 {
+        write_encoder.copy_buffer_to_buffer(&pairs_buffer, 0, &pairs_readback, 0, pair_bytes);
+    }
+    let write_submission = queue.submit([write_encoder.finish()]);
+    let pairs_mapped = map_readback(device, &pairs_readback, write_submission)?;
+    let mut result = HashSet::with_capacity(usize::try_from(total_pairs).map_err(|_| "pares excedem usize")?);
+    for index in 0..usize::try_from(total_pairs).map_err(|_| "pares excedem usize")? {
+        let offset = index * 8;
+        let pair = (
+            u32::from_le_bytes(pairs_mapped[offset..offset + 4].try_into()?),
+            u32::from_le_bytes(pairs_mapped[offset + 4..offset + 8].try_into()?),
+        );
+        if !result.insert(pair) {
+            return Err("GPU-3A emitiu um par duplicado".into());
+        }
+    }
+    if result.len() as u64 != total_pairs {
+        return Err("quantidade de pares GPU difere da soma das contagens".into());
+    }
+    drop(pairs_mapped);
+    pairs_readback.unmap();
+    Ok(result)
 }
 
 fn make_agents(count: usize) -> Vec<Agent> {
