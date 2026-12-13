@@ -599,11 +599,10 @@ fn validate_gpu_cell_insertion(
     expected_references: u64,
 ) -> Result<HashSet<(u32, u32)>, Box<dyn Error>> {
     if ranges.is_empty() {
-        return if expected_references == 0 {
+        if expected_references == 0 {
             return Ok(HashSet::new());
-        } else {
-            return Err("contagem inconsistente de referências".into());
-        };
+        }
+        return Err("contagem inconsistente de referências".into());
     }
     u32::try_from(expected_references).map_err(|_| "quantidade de referências excede u32")?;
     let hash_capacity = expected_references
@@ -875,7 +874,7 @@ fn validate_gpu_cell_insertion(
             struct CellNode { agent: u32, cell_x: u32, cell_y: u32, next: u32 };
             @group(0) @binding(0) var<storage, read> agents: array<Agent>;
             @group(0) @binding(1) var<storage, read> ranges: array<CellRange>;
-            @group(0) @binding(2) var<storage, read> heads: array<atomic<u32>>;
+            @group(0) @binding(2) var<storage, read_write> heads: array<atomic<u32>>;
             @group(0) @binding(3) var<storage, read> nodes: array<CellNode>;
             @group(0) @binding(4) var<storage, read_write> counts: array<u32>;
 
@@ -1000,7 +999,7 @@ fn validate_gpu_cell_insertion(
             struct CellNode { agent: u32, cell_x: u32, cell_y: u32, next: u32 };
             @group(0) @binding(0) var<storage, read> agents: array<Agent>;
             @group(0) @binding(1) var<storage, read> ranges: array<CellRange>;
-            @group(0) @binding(2) var<storage, read> heads: array<atomic<u32>>;
+            @group(0) @binding(2) var<storage, read_write> heads: array<atomic<u32>>;
             @group(0) @binding(3) var<storage, read> nodes: array<CellNode>;
             @group(0) @binding(4) var<storage, read> offsets: array<u32>;
             @group(0) @binding(5) var<storage, read_write> pairs: array<vec2<u32>>;
