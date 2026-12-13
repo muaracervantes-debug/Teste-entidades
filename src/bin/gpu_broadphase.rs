@@ -621,6 +621,9 @@ fn validate_gpu_cell_insertion(
         .and_then(|v| u32::try_from(v.max(2)).ok())
         .and_then(u32::checked_next_power_of_two)
         .ok_or("tabela hash excede u32")?;
+    let hash_capacity_usize = usize::try_from(hash_capacity)
+        .map_err(|_| "tamanho hash excede usize")?;
+    let nodes_offset_usize = usize::try_from(8u64).map_err(|_| "offset de nós excede usize")?;
     let node_bytes = expected_references
         .checked_mul(16)
         .ok_or("buffer de nós excede u64")?;
@@ -708,7 +711,7 @@ fn validate_gpu_cell_insertion(
         contents: bytemuck::cast_slice(ranges),
         usage: wgpu::BufferUsages::STORAGE,
     });
-    let heads_init = vec![u32::MAX; hash_capacity as usize];
+    let heads_init = vec![u32::MAX; hash_capacity_usize];
     let heads_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gpu3a-hash-heads"),
         contents: bytemuck::cast_slice(&heads_init),
@@ -799,6 +802,8 @@ fn validate_gpu_cell_insertion(
         return Err(format!("inserção GPU inconsistente: {allocated}/{expected_references} nós, overflow={overflow_count}").into());
     }
 
+    let nodes_offset_usize = usize::try_from(nodes_offset).map_err(|_| "offset de nós excede usize")?;
+    let heads_offset_usize = usize::try_from(heads_offset).map_err(|_| "offset hash excede usize")?;
     let mut expected = HashSet::with_capacity(expected_references_usize);
     for (agent_index, range) in ranges.iter().enumerate() {
         for y in range.min[1]..=range.max[1] {
@@ -810,7 +815,9 @@ fn validate_gpu_cell_insertion(
     let mut actual = HashSet::with_capacity(expected_references_usize);
     let mut next_indices = Vec::with_capacity(expected_references_usize);
     for index in 0..expected_references_usize {
-        let offset = nodes_offset as usize + index * 16;
+        let offset = nodes_offset_usize
+            .checked_add(index.checked_mul(16).ok_or("offset de nó excede usize")?)
+            .ok_or("offset de nó excede usize")?;
         let node = (
             u32::from_le_bytes(bytes[offset..offset + 4].try_into()?),
             u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into()?),
@@ -827,22 +834,26 @@ fn validate_gpu_cell_insertion(
     }
 
     let mut visited = vec![false; expected_references_usize];
-    for bucket in 0..usize::try_from(hash_capacity).map_err(|_| "tamanho hash excede usize")? {
-        let offset = heads_offset as usize + bucket * 4;
+    for bucket in 0..hash_capacity_usize {
+        let offset = heads_offset_usize
+            .checked_add(bucket.checked_mul(4).ok_or("offset de bucket excede usize")?)
+            .ok_or("offset de bucket excede usize")?;
         let mut node = u32::from_le_bytes(bytes[offset..offset + 4].try_into()?);
         while node != u32::MAX {
-            let index = node as usize;
+            let index = usize::try_from(node).map_err(|_| "índice de nó excede usize")?;
             if index >= visited.len() || visited[index] {
                 return Err(
                     "lista encadeada hash contém índice inválido, ciclo ou nó repetido".into(),
                 );
             }
             visited[index] = true;
-            let offset = nodes_offset as usize + index * 16;
+            let offset = nodes_offset_usize
+                .checked_add(index.checked_mul(16).ok_or("offset de nó excede usize")?)
+                .ok_or("offset de nó excede usize")?;
             let x = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into()?);
             let y = u32::from_le_bytes(bytes[offset + 8..offset + 12].try_into()?);
             let hash = (x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663)) % hash_capacity;
-            if hash as usize != bucket {
+            if usize::try_from(hash).map_err(|_| "hash excede usize")? != bucket {
                 return Err("nó foi armazenado no bucket hash incorreto".into());
             }
             node = next_indices[index];
