@@ -1122,6 +1122,11 @@ fn validate_gpu_cell_insertion(
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
+    let write_overflow_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("gpu3a-pair-write-overflow"),
+        contents: bytemuck::cast_slice(&[0u32]),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
     let write_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("gpu3a-pair-write-bind-group"),
         layout: &write_pipeline.get_bind_group_layout(0),
@@ -1159,11 +1164,6 @@ fn validate_gpu_cell_insertion(
                 resource: write_overflow_buffer.as_entire_binding(),
             },
         ],
-    });
-    let write_overflow_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("gpu3a-pair-write-overflow"),
-        contents: bytemuck::cast_slice(&[0u32]),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
     });
     let write_overflow_readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("gpu3a-pair-write-overflow-readback"),
