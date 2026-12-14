@@ -123,6 +123,7 @@ struct Iteration {
     max_abs_cpu_accumulator: i64,
     max_abs_gpu_accumulator: i64,
     quantization_sweep: Vec<QuantizationSweep>,
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct V2 {
