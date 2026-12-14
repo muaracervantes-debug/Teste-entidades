@@ -611,7 +611,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 }
             }
             diagnostic_contact_mismatches = mismatch_count;
-            println!("Divergencias intermediarias por contato na iteracao {diagnostic_iteration}: {mismatch_count}");
+            println!(
+                "Divergencias intermediarias por contato na iteracao {diagnostic_iteration}: {mismatch_count}"
+            );
         }
         for i in 0..N {
             let base = i * 8;
