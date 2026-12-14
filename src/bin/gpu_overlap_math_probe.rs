@@ -1,54 +1,40 @@
-use std::{error::Error, sync::mpsc, time::Duration};
+use serde::Deserialize;
+use std::{error::Error, fs::File, io::BufReader, sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
-const N: usize = 100_000;
 const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const EPSILON: f32 = 0.002;
 const WG: u32 = 256;
 const STAGES: [&str; 15] = [
-    "dx",
-    "dy",
-    "dx_squared",
-    "dy_squared",
-    "distance_squared",
-    "distance",
-    "normal_x",
-    "normal_y",
-    "penetration",
-    "normal_x_times_penetration",
-    "normal_y_times_penetration",
-    "correction_x",
-    "correction_y",
-    "scaled_x",
-    "scaled_y",
+    "dx", "dy", "dx_squared", "dy_squared", "distance_squared", "distance",
+    "normal_x", "normal_y", "penetration", "normal_x_times_penetration",
+    "normal_y_times_penetration", "correction_x", "correction_y", "scaled_x", "scaled_y",
 ];
+
+#[derive(Deserialize)]
+struct MathProbeSnapshot {
+    iteration: usize,
+    positions: Vec<[f32; 2]>,
+    offsets: Vec<u32>,
+    neighbors: Vec<u32>,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct V2 {
-    xy: [f32; 2],
-}
+struct V2 { xy: [f32; 2] }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Pair {
-    ij: [u32; 2],
-}
+struct Pair { ij: [u32; 2] }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Probe {
-    bits: [u32; 16],
-}
+struct Probe { bits: [u32; 16] }
 
 fn quant(v: f32) -> i64 {
     let x = (v * SCALE).abs();
     let lower = x.floor();
     let fraction = x - lower;
-    let rounded = if (fraction - 0.5).abs() <= EPSILON {
-        lower
-    } else {
-        (x + 0.5).floor()
-    };
+    let rounded = if (fraction - 0.5).abs() <= EPSILON { lower } else { (x + 0.5).floor() };
     let value = rounded as i64;
     if v.is_sign_negative() { -value } else { value }
 }
@@ -61,78 +47,15 @@ fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let initial: Vec<[f32; 2]> = (0..N)
-        .map(|i| {
-            let i = i as u32;
-            [
-                ((i.wrapping_mul(37) % 10_007) as f32 / 10_007.0) * 1.9 - 0.95,
-                ((i.wrapping_mul(91).wrapping_add(17) % 8_191) as f32 / 8_191.0) * 1.9 - 0.95,
-            ]
-        })
-        .collect();
-
-    // Reproduce the audit's initial spatial-neighbor CSR, then freeze the
-    // CPU snapshot immediately before the first reported divergence (iteration 4).
-    let mut cells = std::collections::HashMap::<(i32, i32), Vec<u32>>::new();
-    for (i, p) in initial.iter().enumerate() {
-        cells
-            .entry(((p[0] / D).floor() as i32, (p[1] / D).floor() as i32))
-            .or_default()
-            .push(i as u32);
+    let snapshot_path = std::env::args().nth(1).unwrap_or_else(|| "gpu-overlap-csr-snapshot.json".to_string());
+    let snapshot: MathProbeSnapshot = serde_json::from_reader(BufReader::new(File::open(&snapshot_path)?))?;
+    let positions = snapshot.positions;
+    let offsets = snapshot.offsets;
+    let neighbors = snapshot.neighbors;
+    let n = positions.len();
+    if offsets.len() != n + 1 || offsets.last().copied() != Some(neighbors.len() as u32) {
+        return Err("Snapshot CSR invalido: offsets/neighbors nao correspondem".into());
     }
-    let mut adjacency = vec![Vec::<u32>::new(); N];
-    for (i, p) in initial.iter().enumerate() {
-        let cx = (p[0] / D).floor() as i32;
-        let cy = (p[1] / D).floor() as i32;
-        for oy in -1..=1 {
-            for ox in -1..=1 {
-                if let Some(items) = cells.get(&(cx + ox, cy + oy)) {
-                    for &j in items {
-                        if j as usize <= i {
-                            continue;
-                        }
-                        let dx = p[0] - initial[j as usize][0];
-                        let dy = p[1] - initial[j as usize][1];
-                        if dx * dx + dy * dy < D * D {
-                            adjacency[i].push(j);
-                            adjacency[j as usize].push(i as u32);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut positions = initial;
-    for _ in 0..3 {
-        let mut next = vec![[0i64; 2]; N];
-        for i in 0..N {
-            for &j in &adjacency[i] {
-                let dx = positions[i][0] - positions[j as usize][0];
-                let dy = positions[i][1] - positions[j as usize][1];
-                let ds = dx * dx + dy * dy;
-                if ds >= D * D {
-                    continue;
-                }
-                let distance = ds.sqrt();
-                let normal = if ds > 1e-12 {
-                    [dx / distance, dy / distance]
-                } else if ((i as u32 + j) & 1) == 0 {
-                    [if (i as u32) < j { 1.0 } else { -1.0 }, 0.0]
-                } else {
-                    [0.0, if (i as u32) < j { 1.0 } else { -1.0 }]
-                };
-                let penetration = D - distance;
-                next[i][0] += quant(normal[0] * penetration * 0.5 * 0.8);
-                next[i][1] += quant(normal[1] * penetration * 0.5 * 0.8);
-            }
-        }
-        for i in 0..N {
-            positions[i][0] += next[i][0] as f32 * 0.000001;
-            positions[i][1] += next[i][1] as f32 * 0.000001;
-        }
-    }
-
     let mut pairs = Vec::new();
     for (i, list) in adjacency.iter().enumerate() {
         for &j in list {
