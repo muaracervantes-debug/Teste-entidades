@@ -32,8 +32,17 @@ if not "%RESULT%"=="0" (
     if exist "gpu-overlap-csr-audit.json" (
         echo JSON gerado: "%CD%\gpu-overlap-csr-audit.json"
     ) else (
-        echo AVISO: o processo terminou, mas o JSON esperado nao foi encontrado.
+        echo AVISO: o JSON esperado nao foi encontrado.
         set "RESULT=2"
+    )
+    if exist "gpu-overlap-csr-snapshot.json" (
+        echo.
+        echo Executando probe com o snapshot exato da auditoria...
+        cargo run --release --features desktop --bin gpu-overlap-math-probe -- gpu-overlap-csr-snapshot.json
+        set "RESULT=%ERRORLEVEL%"
+    ) else (
+        echo ERRO: snapshot matematico nao foi gerado.
+        set "RESULT=3"
     )
 )
 
