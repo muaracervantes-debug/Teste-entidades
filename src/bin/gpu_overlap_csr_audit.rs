@@ -254,21 +254,27 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
             for(var c=a;c<b;c=c+1u){
                 let j=nbrs[c];hash=(hash^j)*16777619u;
-                let d=pos[i]-pos[j];let ds=dot(d,d);var n=vec2<f32>(0.0);var correction=vec2<f32>(0.0);var q=vec2<i32>(0);var scaled=vec2<f32>(0.0);var rounded_magnitude=vec2<f32>(0.0);
+                let d=pos[i]-pos[j];let ds=d.x*d.x+d.y*d.y;var n=vec2<f32>(0.0);var correction=vec2<f32>(0.0);var q=vec2<i32>(0);var scaled=vec2<f32>(0.0);var rounded_magnitude=vec2<f32>(0.0);
                 if(ds<D*D){active_count=active_count+1u;
-                    if(ds>1e-12){n=d/sqrt(ds);}else{
+                    let distance=sqrt(ds);
+                    if(ds>1e-12){n=vec2<f32>(d.x/distance,d.y/distance);}else{
                         let axis=((i+j)&1u)==0u;let direction=select(-1.0,1.0,i<j);
                         if(axis){n=vec2<f32>(direction,0.0);}else{n=vec2<f32>(0.0,direction);}
                     }
-                    correction=(n*(D-sqrt(ds)))*0.5*0.8;scaled=correction*S;q=vec2<i32>(quant(correction.x),quant(correction.y));rounded_magnitude=vec2<f32>(abs(q));total=total+q;
+                    let penetration=D-distance;correction=vec2<f32>(n.x*penetration*0.5*0.8,n.y*penetration*0.5*0.8);scaled=correction*S;q=vec2<i32>(quant(correction.x),quant(correction.y));rounded_magnitude=vec2<f32>(abs(q));total=total+q;
                 }
                 contact_debug[c]=ContactDebug(ds,select(0u,1u,ds<D*D),n,correction,q,scaled,rounded_magnitude);
             }
             corr[i]=total;stats[i]=vec4<u32>(b-a,active_count,hash,bitcast<u32>(total.x));
         }
+        @group(0) @binding(6) var<storage,read_write> rounded_corr:array<vec2<f32>>;
+        @compute @workgroup_size(256) fn convert(@builtin(global_invocation_id) gid:vec3<u32>){
+            let i=gid.x;if(i>=arrayLength(&rounded_corr)){return;}
+            rounded_corr[i]=vec2<f32>(corr[i])*INV_S;
+        }
         @compute @workgroup_size(256) fn apply(@builtin(global_invocation_id) gid:vec3<u32>){
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
-            pos[i]=pos[i]+vec2<f32>(corr[i])*INV_S;
+            pos[i]=pos[i]+rounded_corr[i];
         }
     "#.into())});
     let compilation_info = shader.get_compilation_info().await;
@@ -286,6 +292,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         layout: None,
         module: &shader,
         entry_point: Some("audit_csr_step"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let convert = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("csr-convert-corrections"),
+        layout: None,
+        module: &shader,
+        entry_point: Some("convert"),
         compilation_options: Default::default(),
         cache: None,
     });
@@ -318,6 +332,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         label: Some("corrections"),
         size: N as u64 * 8,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let roundedbuf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("rounded-corrections"),
+        size: N as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
     let statbuf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -368,18 +388,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
             },
         ],
     });
+    let convert_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("audit-convert-bg"),
+        layout: &convert.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 3, resource: corrbuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 6, resource: roundedbuf.as_entire_binding() },
+        ],
+    });
     let apply_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("audit-apply-bg"),
         layout: &apply.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: posbuf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: corrbuf.as_entire_binding(),
-            },
+            wgpu::BindGroupEntry { binding: 0, resource: posbuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 6, resource: roundedbuf.as_entire_binding() },
         ],
     });
     let mut iterations = Vec::new();
@@ -435,6 +457,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 N as u64 * 32,
                 neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
             );
+        }
+        {
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("convert-corrections"),
+                timestamp_writes: None,
+            });
+            p.set_pipeline(&convert);
+            p.set_bind_group(0, &convert_bg, &[]);
+            p.dispatch_workgroups((N as u32).div_ceil(WG), 1, 1);
         }
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
