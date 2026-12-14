@@ -61,6 +61,14 @@ fn ulp_distance(a: f32, b: f32) -> u32 {
 }
 
 #[derive(Serialize)]
+struct MathProbeSnapshot {
+    iteration: usize,
+    positions: Vec<[f32; 2]>,
+    offsets: Vec<u32>,
+    neighbors: Vec<u32>,
+}
+
+#[derive(Serialize)]
 struct Report {
     experiment: &'static str,
     population: usize,
@@ -543,6 +551,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let mut diagnostic_contact_mismatches = 0usize;
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
+        if it == 3 {
+            let snapshot = MathProbeSnapshot {
+                iteration: it + 1,
+                positions: cpu_pos.clone(),
+                offsets: offsets.clone(),
+                neighbors: neighbors.clone(),
+            };
+            let file = fs::File::create("gpu-overlap-csr-snapshot.json")?;
+            serde_json::to_writer(std::io::BufWriter::new(file), &snapshot)?;
+            println!("Snapshot matematico salvo: gpu-overlap-csr-snapshot.json");
+        }
         let mut cpu_corr = vec![[0i64; 2]; N];
         let mut cpu_active = vec![0u32; N];
         for i in 0..N {
