@@ -419,7 +419,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let mut iterations = Vec::new();
     let mut first_divergent_contacts = Vec::new();
-    let diagnostic_iteration = 3usize;
+    let diagnostic_iteration = 4usize;
+    let diagnostic_agent = 26_488usize;
     let mut diagnostic_contact_mismatches = 0usize;
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
@@ -582,7 +583,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         || quantized != gpu_quantized;
                     if mismatch {
                         mismatch_count += 1;
-                        if agent == 56_754 && first_divergent_contacts.len() < 128 {
+                        if agent == diagnostic_agent && first_divergent_contacts.len() < 128 {
                             first_divergent_contacts.push(ContactDiagnostic {
                                 agent,
                                 csr_index,
@@ -612,7 +613,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             diagnostic_contact_mismatches = mismatch_count;
             println!(
-                "Divergencias intermediarias por contato na iteracao {diagnostic_iteration}: {mismatch_count}"
+                "Divergencias intermediarias por contato na iteracao {diagnostic_iteration}, agente {diagnostic_agent}: {mismatch_count}"
             );
         }
         for i in 0..N {
