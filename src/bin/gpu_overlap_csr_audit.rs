@@ -411,6 +411,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
             },
         ],
     });
+    let posbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("positions"),
+        contents: bytemuck::cast_slice(
+            &positions.iter().map(|p| V2 { xy: *p }).collect::<Vec<_>>(),
+        ),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    });
+    let offbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("offsets"),
+        contents: bytemuck::cast_slice(&offsets),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
     let probe_accumulate_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("probe-accumulate-bg"),
         layout: &probe_accumulate.get_bind_group_layout(0),
@@ -428,18 +440,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 resource: probe_accumulated_buffer.as_entire_binding(),
             },
         ],
-    });
-    let posbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("positions"),
-        contents: bytemuck::cast_slice(
-            &positions.iter().map(|p| V2 { xy: *p }).collect::<Vec<_>>(),
-        ),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-    });
-    let offbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("offsets"),
-        contents: bytemuck::cast_slice(&offsets),
-        usage: wgpu::BufferUsages::STORAGE,
     });
     let nbrbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("neighbors"),
