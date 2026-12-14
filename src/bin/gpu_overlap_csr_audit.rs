@@ -52,7 +52,8 @@ struct Report {
     csr_non_monotonic_offsets: usize,
     cpu_i32_overflow_entities: Vec<usize>,
     iterations: Vec<Iteration>,
-    first_iteration_contact_mismatches: usize,
+    diagnostic_iteration: usize,
+    diagnostic_contact_mismatches: usize,
     first_divergent_contacts: Vec<ContactDiagnostic>,
 }
 #[derive(Serialize)]
@@ -418,7 +419,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let mut iterations = Vec::new();
     let mut first_divergent_contacts = Vec::new();
-    let mut first_iteration_contact_mismatches = 0usize;
+    let diagnostic_iteration = 3usize;
+    let mut diagnostic_contact_mismatches = 0usize;
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
         let mut cpu_corr = vec![[0i64; 2]; N];
@@ -461,7 +463,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         enc.copy_buffer_to_buffer(&corrbuf, 0, &rb, 0, N as u64 * 8);
         enc.copy_buffer_to_buffer(&statbuf, 0, &rb, N as u64 * 8, N as u64 * 16);
-        if it == 0 {
+        {
             enc.copy_buffer_to_buffer(
                 &contact_debug_buffer,
                 0,
@@ -513,7 +515,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut first_position_mismatch = None;
         let mut max_position_abs_error = 0.0f32;
         let mut max_position_ulp_distance = 0u32;
-        if it == 0 {
+        if it == diagnostic_iteration - 1 {
             let mut mismatch_count = 0usize;
             for agent in 0..N {
                 for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
@@ -580,7 +582,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         || quantized != gpu_quantized;
                     if mismatch {
                         mismatch_count += 1;
-                        if first_divergent_contacts.len() < 128 {
+                        if agent == 56_754 && first_divergent_contacts.len() < 128 {
                             first_divergent_contacts.push(ContactDiagnostic {
                                 agent,
                                 csr_index,
@@ -608,8 +610,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
-            first_iteration_contact_mismatches = mismatch_count;
-            println!("Divergencias intermediarias por contato na iteracao 1: {mismatch_count}");
+            diagnostic_contact_mismatches = mismatch_count;
+            println!("Divergencias intermediarias por contato na iteracao {diagnostic_iteration}: {mismatch_count}");
         }
         for i in 0..N {
             let base = i * 8;
@@ -717,7 +719,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         csr_non_monotonic_offsets: nonmono,
         cpu_i32_overflow_entities: cpu_overflow,
         iterations,
-        first_iteration_contact_mismatches,
+        diagnostic_iteration,
+        diagnostic_contact_mismatches,
         first_divergent_contacts,
     };
     fs::write(
