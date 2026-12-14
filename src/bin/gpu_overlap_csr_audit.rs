@@ -681,6 +681,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             maxcpu = maxcpu.max(cpu_corr[i][0].abs()).max(cpu_corr[i][1].abs());
             maxgpu = maxgpu.max((gx as i64).abs()).max((gy as i64).abs());
         }
+        let diagnostic_cpu_positions = cpu_pos.clone();
         for i in 0..N {
             let base = N * 24 + i * 8;
             let gpu_position = [
@@ -729,8 +730,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
             for agent in 0..N {
                 for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
                     let neighbor = neighbors[csr_index] as usize;
-                    let dx = cpu_pos[agent][0] - cpu_pos[neighbor][0];
-                    let dy = cpu_pos[agent][1] - cpu_pos[neighbor][1];
+                    let dx = diagnostic_cpu_positions[agent][0] - diagnostic_cpu_positions[neighbor][0];
+                    let dy = diagnostic_cpu_positions[agent][1] - diagnostic_cpu_positions[neighbor][1];
                     let ds = dx * dx + dy * dy;
                     let cpu_active = ds < DIAMETER * DIAMETER;
                     let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
