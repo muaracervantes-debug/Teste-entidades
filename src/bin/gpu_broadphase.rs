@@ -881,6 +881,18 @@ fn validate_gpu_cell_insertion(
             padding: 0.0,
         })
         .collect();
+    let agent_bytes = u64::try_from(gpu_agents.len())
+        .ok()
+        .and_then(|count| count.checked_mul(std::mem::size_of::<GpuAgent>() as u64))
+        .ok_or("buffer de agentes excede u64")?;
+    if agent_bytes > limits.max_buffer_size
+        || agent_bytes > u64::from(limits.max_storage_buffer_binding_size)
+    {
+        return Err(
+            format!("buffer de agentes ({agent_bytes} bytes) excede os limites do adaptador")
+                .into(),
+        );
+    }
     let agents_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("gpu3a-query-agents"),
         contents: bytemuck::cast_slice(&gpu_agents),
