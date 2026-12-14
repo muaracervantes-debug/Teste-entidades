@@ -241,14 +241,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     for (var cursor = start; cursor < end; cursor = cursor + 1u) {
                         let other = neighbors[cursor];
                         let delta = positions[index] - positions[other];
-                        let distance_squared = dot(delta, delta);
+                        // Keep the operation sequence aligned with the Rust reference:
+                        // two explicit component products, one addition, then one sqrt.
+                        let distance_squared = delta.x * delta.x + delta.y * delta.y;
                         if (distance_squared >= DIAMETER_SQUARED) {
                             continue;
                         }
+                        let distance = sqrt(distance_squared);
 
                         var normal: vec2<f32>;
                         if (distance_squared > 0.000000000001) {
-                            normal = delta / sqrt(distance_squared);
+                            normal = vec2<f32>(delta.x / distance, delta.y / distance);
                         } else {
                             let axis = ((index + other) & 1u) == 0u;
                             let direction = select(-1.0, 1.0, index < other);
@@ -259,7 +262,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                             }
                         }
 
-                        let penetration = DIAMETER - sqrt(distance_squared);
+                        let penetration = DIAMETER - distance;
                         let correction = (normal * penetration) * 0.5 * RELAXATION;
                         total = total + vec2<i32>(
                             quantize(correction.x),
