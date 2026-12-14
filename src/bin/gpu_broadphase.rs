@@ -1192,13 +1192,7 @@ fn validate_gpu_cell_insertion(
     if pair_bytes > 0 {
         write_encoder.copy_buffer_to_buffer(&pairs_buffer, 0, &pairs_readback, 0, pair_bytes);
     }
-    write_encoder.copy_buffer_to_buffer(
-        &write_overflow_buffer,
-        0,
-        &write_overflow_readback,
-        0,
-        4,
-    );
+    write_encoder.copy_buffer_to_buffer(&write_overflow_buffer, 0, &write_overflow_readback, 0, 4);
     let write_submission = queue.submit([write_encoder.finish()]);
     let pairs_mapped = map_readback(device, &pairs_readback, write_submission)?;
     let overflow_mapped = map_readback(device, &write_overflow_readback, None)?;
@@ -1206,7 +1200,10 @@ fn validate_gpu_cell_insertion(
     drop(overflow_mapped);
     write_overflow_readback.unmap();
     if write_overflow != 0 {
-        return Err(format!("shader de escrita GPU-3A divergiu das contagens: overflow={write_overflow}").into());
+        return Err(format!(
+            "shader de escrita GPU-3A divergiu das contagens: overflow={write_overflow}"
+        )
+        .into());
     }
     let mut result =
         HashSet::with_capacity(usize::try_from(total_pairs).map_err(|_| "pares excedem usize")?);
