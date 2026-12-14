@@ -8,25 +8,29 @@ const SCALE: f32 = 1_000_000.0;
 const INV_SCALE: f32 = 0.000001;
 const QUANTIZATION_TIE_EPSILON: f32 = 0.002;
 
-fn quantize_fixed(value: f32) -> i64 {
+fn quantize_fixed_with_epsilon(value: f32, epsilon: f32) -> i64 {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
     let fraction = scaled - lower;
-    let rounded = if (fraction - 0.5).abs() <= QUANTIZATION_TIE_EPSILON {
+    let rounded = if (fraction - 0.5).abs() <= epsilon {
         lower
     } else {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() {
-        -magnitude
-    } else {
-        magnitude
-    }
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
+
+fn quantize_fixed(value: f32) -> i64 {
+    quantize_fixed_with_epsilon(value, QUANTIZATION_TIE_EPSILON)
 }
 const ITERATIONS: usize = 8;
 const WG: u32 = 256;
 const CONTACT_DEBUG_STRIDE: u64 = 48;
+const QUANTIZATION_EPSILON_SWEEP: [f32; 13] = [
+    0.0, 0.0005, 0.001, 0.0015, 0.001953125, 0.002, 0.0021, 0.002197265625,
+    0.00225, 0.0025, 0.003, 0.005, 0.01,
+];
 
 fn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
@@ -95,6 +99,15 @@ struct ContactDiagnostic {
     gpu_quantized: [i32; 2],
 }
 #[derive(Serialize)]
+struct QuantizationSweep {
+    epsilon: f32,
+    active_contact_mismatches: usize,
+    contact_quantization_mismatches: usize,
+    tie_classification_mismatches: usize,
+    correction_mismatch_entities: usize,
+    correction_component_mismatches: usize,
+}
+#[derive(Serialize)]
 struct Iteration {
     iteration: usize,
     neighbor_count_mismatches: usize,
@@ -109,7 +122,7 @@ struct Iteration {
     max_position_ulp_distance: u32,
     max_abs_cpu_accumulator: i64,
     max_abs_gpu_accumulator: i64,
-}
+    quantization_sweep: Vec<QuantizationSweep>,
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct V2 {
@@ -706,6 +719,84 @@ async fn run() -> Result<(), Box<dyn Error>> {
             max_position_ulp_distance = max_position_ulp_distance.max(ulps[0]).max(ulps[1]);
             cpu_pos[i] = cpu_position;
         }
+        let mut quantization_sweep = Vec::with_capacity(QUANTIZATION_EPSILON_SWEEP.len());
+        for &epsilon in &QUANTIZATION_EPSILON_SWEEP {
+            let mut cpu_totals = vec![[0i64; 2]; N];
+            let mut gpu_totals = vec![[0i64; 2]; N];
+            let mut active_contact_mismatches = 0usize;
+            let mut contact_quantization_mismatches = 0usize;
+            let mut tie_classification_mismatches = 0usize;
+            for agent in 0..N {
+                for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
+                    let neighbor = neighbors[csr_index] as usize;
+                    let dx = cpu_pos[agent][0] - cpu_pos[neighbor][0];
+                    let dy = cpu_pos[agent][1] - cpu_pos[neighbor][1];
+                    let ds = dx * dx + dy * dy;
+                    let cpu_active = ds < DIAMETER * DIAMETER;
+                    let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
+                    let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
+                    if cpu_active != gpu_active {
+                        active_contact_mismatches += 1;
+                    }
+                    if !cpu_active || !gpu_active {
+                        continue;
+                    }
+                    let distance = ds.sqrt();
+                    let normal = if ds > 1e-12 {
+                        [dx / distance, dy / distance]
+                    } else if ((agent as u32) + neighbor as u32) % 2 == 0 {
+                        [if agent < neighbor { 1.0 } else { -1.0 }, 0.0]
+                    } else {
+                        [0.0, if agent < neighbor { 1.0 } else { -1.0 }]
+                    };
+                    let correction = [
+                        normal[0] * (DIAMETER - distance) * 0.5 * 0.8,
+                        normal[1] * (DIAMETER - distance) * 0.5 * 0.8,
+                    ];
+                    let gpu_scaled = [
+                        f32::from_le_bytes(bytes[base + 32..base + 36].try_into()?),
+                        f32::from_le_bytes(bytes[base + 36..base + 40].try_into()?),
+                    ];
+                    for axis in 0..2 {
+                        let cpu_scaled = correction[axis] * SCALE;
+                        let cpu_q = quantize_fixed_with_epsilon(cpu_scaled, epsilon);
+                        let gpu_q = quantize_fixed_with_epsilon(gpu_scaled[axis], epsilon);
+                        cpu_totals[agent][axis] += cpu_q;
+                        gpu_totals[agent][axis] += gpu_q;
+                        let cpu_tie = (cpu_scaled.abs().fract() - 0.5).abs() <= epsilon;
+                        let gpu_tie = (gpu_scaled[axis].abs().fract() - 0.5).abs() <= epsilon;
+                        if cpu_tie != gpu_tie {
+                            tie_classification_mismatches += 1;
+                        }
+                        if cpu_q != gpu_q {
+                            contact_quantization_mismatches += 1;
+                        }
+                    }
+                }
+            }
+            let mut correction_mismatch_entities = 0usize;
+            let mut correction_component_mismatches = 0usize;
+            for agent in 0..N {
+                let mut entity_mismatch = false;
+                for axis in 0..2 {
+                    if cpu_totals[agent][axis] != gpu_totals[agent][axis] {
+                        entity_mismatch = true;
+                        correction_component_mismatches += 1;
+                    }
+                }
+                if entity_mismatch {
+                    correction_mismatch_entities += 1;
+                }
+            }
+            quantization_sweep.push(QuantizationSweep {
+                epsilon,
+                active_contact_mismatches,
+                contact_quantization_mismatches,
+                tie_classification_mismatches,
+                correction_mismatch_entities,
+                correction_component_mismatches,
+            });
+        }
         drop(bytes);
         rb.unmap();
         iterations.push(Iteration {
@@ -722,6 +813,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             max_position_ulp_distance,
             max_abs_cpu_accumulator: maxcpu,
             max_abs_gpu_accumulator: maxgpu,
+            quantization_sweep,
         });
         println!(
             "Iteracao {}: vizinhos divergentes {}, overlaps divergentes {}, checksum CSR divergente {}, correcoes divergentes {}",
