@@ -18,7 +18,11 @@ fn quantize_fixed_with_epsilon(value: f32, epsilon: f32) -> i64 {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() { -magnitude } else { magnitude }
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 fn quantize_fixed(value: f32) -> i64 {
@@ -573,7 +577,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                     let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
                     let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
-                    let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
+                    let gpu_active =
+                        u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
                     let gpu_normal = [
                         f32::from_le_bytes(bytes[base + 8..base + 12].try_into()?),
                         f32::from_le_bytes(bytes[base + 12..base + 16].try_into()?),
@@ -731,8 +736,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             for agent in 0..N {
                 for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
                     let neighbor = neighbors[csr_index] as usize;
-                    let dx = diagnostic_cpu_positions[agent][0] - diagnostic_cpu_positions[neighbor][0];
-                    let dy = diagnostic_cpu_positions[agent][1] - diagnostic_cpu_positions[neighbor][1];
+                    let dx = diagnostic_cpu_positions[agent][0]
+                        - diagnostic_cpu_positions[neighbor][0];
+                    let dy = diagnostic_cpu_positions[agent][1]
+                        - diagnostic_cpu_positions[neighbor][1];
                     let ds = dx * dx + dy * dy;
                     let cpu_active = ds < DIAMETER * DIAMETER;
                     let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
