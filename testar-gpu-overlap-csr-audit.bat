@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 echo ================================================
@@ -39,7 +39,7 @@ if not "%RESULT%"=="0" (
         echo.
         echo Executando probe com o snapshot exato da auditoria...
         cargo run --release --features desktop --bin gpu-overlap-math-probe -- gpu-overlap-csr-snapshot.json
-        set "RESULT=%ERRORLEVEL%"
+        set "RESULT=!ERRORLEVEL!"
     ) else (
         echo ERRO: snapshot matematico nao foi gerado.
         set "RESULT=3"
