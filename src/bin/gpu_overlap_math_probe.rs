@@ -139,30 +139,48 @@ async fn run() -> Result<(), Box<dyn Error>> {
             pairs.push(Pair { ij: [i as u32, j] });
         }
     }
-    let cpu_values: Vec<[f32; 15]> = pairs.iter().map(|pair| {
-        let i = pair.ij[0] as usize;
-        let j = pair.ij[1] as usize;
-        let dx = positions[i][0] - positions[j][0];
-        let dy = positions[i][1] - positions[j][1];
-        let dx2 = dx * dx;
-        let dy2 = dy * dy;
-        let ds = dx2 + dy2;
-        let distance = ds.sqrt();
-        let normal = if ds > 1e-12 {
-            [dx / distance, dy / distance]
-        } else if ((i as u32 + j as u32) & 1) == 0 {
-            [if i < j { 1.0 } else { -1.0 }, 0.0]
-        } else {
-            [0.0, if i < j { 1.0 } else { -1.0 }]
-        };
-        let penetration = D - distance;
-        let nx_pen = normal[0] * penetration;
-        let ny_pen = normal[1] * penetration;
-        let cx = nx_pen * 0.5 * 0.8;
-        let cy = ny_pen * 0.5 * 0.8;
-        [dx, dy, dx2, dy2, ds, distance, normal[0], normal[1],
-         penetration, nx_pen, ny_pen, cx, cy, cx * SCALE, cy * SCALE]
-    }).collect();
+    let cpu_values: Vec<[f32; 15]> = pairs
+        .iter()
+        .map(|pair| {
+            let i = pair.ij[0] as usize;
+            let j = pair.ij[1] as usize;
+            let dx = positions[i][0] - positions[j][0];
+            let dy = positions[i][1] - positions[j][1];
+            let dx2 = dx * dx;
+            let dy2 = dy * dy;
+            let ds = dx2 + dy2;
+            let distance = ds.sqrt();
+            let normal = if ds > 1e-12 {
+                [dx / distance, dy / distance]
+            } else if ((i as u32 + j as u32) & 1) == 0 {
+                [if i < j { 1.0 } else { -1.0 }, 0.0]
+            } else {
+                [0.0, if i < j { 1.0 } else { -1.0 }]
+            };
+            let penetration = D - distance;
+            let nx_pen = normal[0] * penetration;
+            let ny_pen = normal[1] * penetration;
+            let cx = nx_pen * 0.5 * 0.8;
+            let cy = ny_pen * 0.5 * 0.8;
+            [
+                dx,
+                dy,
+                dx2,
+                dy2,
+                ds,
+                distance,
+                normal[0],
+                normal[1],
+                penetration,
+                nx_pen,
+                ny_pen,
+                cx,
+                cy,
+                cx * SCALE,
+                cy * SCALE,
+            ]
+        })
+        .collect();
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await?;
@@ -221,7 +239,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 }
             }
             "#
-                .into(),
+            .into(),
         ),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
