@@ -183,16 +183,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .collect();
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await?;
-    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("gpu-math-probe"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: wgpu::MemoryHints::default(),
-        trace: wgpu::Trace::Off,
-        default_queue: wgpu::QueueDescriptor::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }).await?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await?;
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("gpu-math-probe"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })
+        .await?;
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("operation-by-operation-math-probe"),
