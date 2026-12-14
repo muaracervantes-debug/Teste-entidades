@@ -5,9 +5,21 @@ use wgpu::util::DeviceExt;
 const D: f32 = 0.009;
 const WG: u32 = 256;
 const STAGES: [&str; 15] = [
-    "dx", "dy", "dx_squared", "dy_squared", "distance_squared", "distance",
-    "normal_x", "normal_y", "penetration", "normal_x_times_penetration",
-    "normal_y_times_penetration", "correction_x", "correction_y", "scaled_x", "scaled_y",
+    "dx",
+    "dy",
+    "dx_squared",
+    "dy_squared",
+    "distance_squared",
+    "distance",
+    "normal_x",
+    "normal_y",
+    "penetration",
+    "normal_x_times_penetration",
+    "normal_y_times_penetration",
+    "correction_x",
+    "correction_y",
+    "scaled_x",
+    "scaled_y",
 ];
 
 #[derive(Deserialize)]
@@ -20,14 +32,19 @@ struct MathProbeSnapshot {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct V2 { xy: [f32; 2] }
+struct V2 {
+    xy: [f32; 2],
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Pair { ij: [u32; 2] }
+struct Pair {
+    ij: [u32; 2],
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Probe { bits: [u32; 16] }
-
+struct Probe {
+    bits: [u32; 16],
+}
 
 fn main() {
     if let Err(error) = pollster::block_on(run()) {
@@ -37,8 +54,11 @@ fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let snapshot_path = std::env::args().nth(1).unwrap_or_else(|| "gpu-overlap-csr-snapshot.json".to_string());
-    let snapshot: MathProbeSnapshot = serde_json::from_reader(BufReader::new(File::open(&snapshot_path)?))?;
+    let snapshot_path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "gpu-overlap-csr-snapshot.json".to_string());
+    let snapshot: MathProbeSnapshot =
+        serde_json::from_reader(BufReader::new(File::open(&snapshot_path)?))?;
     let positions = snapshot.positions;
     let offsets = snapshot.offsets;
     let neighbors = snapshot.neighbors;
@@ -267,7 +287,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     println!(
         "Snapshot: CPU antes da iteracao {}; contatos ativos direcionados: {}",
-        snapshot.iteration, pairs.len()
+        snapshot.iteration,
+        pairs.len()
     );
     for stage in 0..15 {
         match first_mismatch[stage] {
