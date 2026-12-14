@@ -57,7 +57,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             if j as usize >= n {
                 return Err(format!("Indice de vizinho invalido: {j}").into());
             }
-            pairs.push(Pair { ij: [i as u32, j] });
+            let dx = positions[i][0] - positions[j as usize][0];
+            let dy = positions[i][1] - positions[j as usize][1];
+            let distance_squared = dx * dx + dy * dy;
+            if distance_squared < D * D {
+                pairs.push(Pair { ij: [i as u32, j] });
+            }
         }
     }
     let cpu_values: Vec<[f32; 15]> = pairs
@@ -261,7 +266,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     println!(
-        "Snapshot: CPU antes da iteracao {}; contatos direcionados: {}",
+        "Snapshot: CPU antes da iteracao {}; contatos ativos direcionados: {}",
         snapshot.iteration, pairs.len()
     );
     for stage in 0..15 {
