@@ -81,6 +81,14 @@ struct ContactDiagnostic {
     gpu_correction: [f32; 2],
     cpu_scaled: [f32; 2],
     gpu_scaled: [f32; 2],
+    cpu_scaled_bits: [u32; 2],
+    gpu_scaled_bits: [u32; 2],
+    cpu_fraction: [f32; 2],
+    gpu_fraction: [f32; 2],
+    cpu_tie_distance: [f32; 2],
+    gpu_tie_distance: [f32; 2],
+    cpu_treated_as_tie: [bool; 2],
+    gpu_treated_as_tie: [bool; 2],
     cpu_rounded_magnitude: [f32; 2],
     gpu_rounded_magnitude: [f32; 2],
     cpu_quantized: [i32; 2],
@@ -599,6 +607,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
                                 gpu_correction,
                                 cpu_scaled: scaled,
                                 gpu_scaled,
+                                cpu_scaled_bits: [scaled[0].to_bits(), scaled[1].to_bits()],
+                                gpu_scaled_bits: [gpu_scaled[0].to_bits(), gpu_scaled[1].to_bits()],
+                                cpu_fraction: scaled.map(|v| v.abs().fract()),
+                                gpu_fraction: gpu_scaled.map(|v| v.abs().fract()),
+                                cpu_tie_distance: scaled.map(|v| (v.abs().fract() - 0.5).abs()),
+                                gpu_tie_distance: gpu_scaled.map(|v| (v.abs().fract() - 0.5).abs()),
+                                cpu_treated_as_tie: scaled.map(|v| {
+                                    (v.abs().fract() - 0.5).abs() <= QUANTIZATION_TIE_EPSILON
+                                }),
+                                gpu_treated_as_tie: gpu_scaled.map(|v| {
+                                    (v.abs().fract() - 0.5).abs() <= QUANTIZATION_TIE_EPSILON
+                                }),
                                 cpu_rounded_magnitude: [
                                     quantized[0].abs() as f32,
                                     quantized[1].abs() as f32,
