@@ -138,6 +138,8 @@ struct Iteration {
     max_abs_cpu_accumulator: i64,
     max_abs_gpu_accumulator: i64,
     quantization_sweep: Vec<QuantizationSweep>,
+    identical_input_quantization_mismatches: usize,
+    identical_input_accumulator_mismatches: usize,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -305,6 +307,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             corr[i]=total;stats[i]=vec4<u32>(b-a,active_count,hash,bitcast<u32>(total.x));
         }
+        @group(0) @binding(7) var<storage,read> probe_input:array<vec2<f32>>;
+        @group(0) @binding(8) var<storage,read_write> probe_quantized:array<vec2<i32>>;
+        @group(0) @binding(9) var<storage,read_write> probe_accumulated:array<vec2<i32>>;
+        @compute @workgroup_size(256) fn probe_quantize(@builtin(global_invocation_id) gid:vec3<u32>){
+            let c=gid.x;if(c>=arrayLength(&probe_input)){return;}
+            let v=probe_input[c];probe_quantized[c]=vec2<i32>(quant(v.x),quant(v.y));
+        }
+        @compute @workgroup_size(256) fn probe_accumulate(@builtin(global_invocation_id) gid:vec3<u32>){
+            let i=gid.x;if(i>=arrayLength(&offs)-1u){return;}
+            var total=vec2<i32>(0);for(var c=offs[i];c<offs[i+1u];c=c+1u){total=total+probe_quantized[c];}
+            probe_accumulated[i]=total;
+        }
         @group(0) @binding(6) var<storage,read_write> rounded_corr:array<vec2<f32>>;
         @compute @workgroup_size(256) fn convert(@builtin(global_invocation_id) gid:vec3<u32>){
             let i=gid.x;if(i>=arrayLength(&rounded_corr)){return;}
@@ -349,6 +363,39 @@ async fn run() -> Result<(), Box<dyn Error>> {
         compilation_options: Default::default(),
         cache: None,
     });
+    let probe_input_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("identical-input-probe"), size: neighbors.len().max(1) as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+    });
+    let probe_quantized_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("identical-input-quantized"), size: neighbors.len().max(1) as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+    });
+    let probe_accumulated_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("identical-input-accumulated"), size: N as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+    });
+    let probe_quantize = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("probe-identical-input-quantize"), layout: None, module: &shader,
+        entry_point: Some("probe_quantize"), compilation_options: Default::default(), cache: None,
+    });
+    let probe_accumulate = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("probe-identical-input-accumulate"), layout: None, module: &shader,
+        entry_point: Some("probe_accumulate"), compilation_options: Default::default(), cache: None,
+    });
+    let probe_quantize_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("probe-quantize-bg"), layout: &probe_quantize.get_bind_group_layout(0), entries: &[
+            wgpu::BindGroupEntry { binding: 7, resource: probe_input_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: probe_quantized_buffer.as_entire_binding() },
+        ],
+    });
+    let probe_accumulate_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("probe-accumulate-bg"), layout: &probe_accumulate.get_bind_group_layout(0), entries: &[
+            wgpu::BindGroupEntry { binding: 1, resource: offbuf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: probe_quantized_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 9, resource: probe_accumulated_buffer.as_entire_binding() },
+        ],
+    });
     let posbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("positions"),
         contents: bytemuck::cast_slice(
@@ -392,7 +439,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let rb = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
-        size: N as u64 * 32 + neighbors.len().max(1) as u64 * CONTACT_DEBUG_STRIDE,
+        size: N as u64 * 32 + neighbors.len().max(1) as u64 * (CONTACT_DEBUG_STRIDE + 8) + N as u64 * 8,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -487,6 +534,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        let probe_values: Vec<[f32; 2]> = (0..neighbors.len()).map(|c| {
+            let agent = offsets.partition_point(|&v| (v as usize) <= c).saturating_sub(1).min(N - 1);
+            let neighbor = neighbors[c] as usize;
+            let dx = cpu_pos[agent][0] - cpu_pos[neighbor][0];
+            let dy = cpu_pos[agent][1] - cpu_pos[neighbor][1];
+            let ds = dx * dx + dy * dy;
+            if ds < DIAMETER * DIAMETER {
+                let distance = ds.sqrt();
+                let normal = if ds > 1e-12 { [dx / distance, dy / distance] }
+                    else if ((agent as u32) + neighbor as u32) % 2 == 0 { [if agent < neighbor { 1.0 } else { -1.0 }, 0.0] }
+                    else { [0.0, if agent < neighbor { 1.0 } else { -1.0 }] };
+                [normal[0] * (DIAMETER - distance) * 0.5 * 0.8 * SCALE,
+                 normal[1] * (DIAMETER - distance) * 0.5 * 0.8 * SCALE]
+            } else { [0.0, 0.0] }
+        }).collect();
+        queue.write_buffer(&probe_input_buffer, 0, bytemuck::cast_slice(&probe_values));
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("audit-encoder"),
         });
@@ -499,6 +562,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
             p.set_bind_group(0, &bg, &[]);
             p.dispatch_workgroups((N as u32).div_ceil(WG), 1, 1);
         }
+        {
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe-quantize"), timestamp_writes: None });
+            p.set_pipeline(&probe_quantize); p.set_bind_group(0, &probe_quantize_bg, []);
+            p.dispatch_workgroups((neighbors.len() as u32).div_ceil(WG), 1, 1);
+        }
+        {
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe-accumulate"), timestamp_writes: None });
+            p.set_pipeline(&probe_accumulate); p.set_bind_group(0, &probe_accumulate_bg, []);
+            p.dispatch_workgroups((N as u32).div_ceil(WG), 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&probe_quantized_buffer, 0, &rb, N as u64 * 32 + neighbors.len() as u64 * CONTACT_DEBUG_STRIDE, neighbors.len() as u64 * 8);
+        enc.copy_buffer_to_buffer(&probe_accumulated_buffer, 0, &rb, N as u64 * 32 + neighbors.len() as u64 * (CONTACT_DEBUG_STRIDE + 8), N as u64 * 8);
         enc.copy_buffer_to_buffer(&corrbuf, 0, &rb, 0, N as u64 * 8);
         enc.copy_buffer_to_buffer(&statbuf, 0, &rb, N as u64 * 8, N as u64 * 16);
         {
@@ -546,6 +621,24 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut hm = 0;
         let mut cm = 0;
         let mut first = None;
+        let mut identical_input_quantization_mismatches = 0usize;
+        let mut identical_input_accumulator_mismatches = 0usize;
+        let probe_quant_offset = N * 32 + neighbors.len() * CONTACT_DEBUG_STRIDE as usize;
+        let probe_accum_offset = probe_quant_offset + neighbors.len() * 8;
+        for c in 0..neighbors.len() {
+            let qx = i32::from_le_bytes(bytes[probe_quant_offset + c * 8..probe_quant_offset + c * 8 + 4].try_into()?);
+            let qy = i32::from_le_bytes(bytes[probe_quant_offset + c * 8 + 4..probe_quant_offset + c * 8 + 8].try_into()?);
+            if qx as i64 != quantize_fixed(probe_values[c][0] * INV_SCALE * SCALE) || qy as i64 != quantize_fixed(probe_values[c][1] * INV_SCALE * SCALE) {
+                identical_input_quantization_mismatches += 1;
+            }
+        }
+        for i in 0..N {
+            let x = i32::from_le_bytes(bytes[probe_accum_offset + i * 8..probe_accum_offset + i * 8 + 4].try_into()?);
+            let y = i32::from_le_bytes(bytes[probe_accum_offset + i * 8 + 4..probe_accum_offset + i * 8 + 8].try_into()?);
+            let expected_x: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][0] * INV_SCALE * SCALE)).sum();
+            let expected_y: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][1] * INV_SCALE * SCALE)).sum();
+            if x as i64 != expected_x || y as i64 != expected_y { identical_input_accumulator_mismatches += 1; }
+        }
         let mut maxcpu = 0i64;
         let mut maxgpu = 0i64;
         let mut position_bit_mismatch_entities = 0usize;
@@ -833,6 +926,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
             max_abs_cpu_accumulator: maxcpu,
             max_abs_gpu_accumulator: maxgpu,
             quantization_sweep,
+            identical_input_quantization_mismatches,
+            identical_input_accumulator_mismatches,
         });
         println!(
             "Iteracao {}: vizinhos divergentes {}, overlaps divergentes {}, checksum CSR divergente {}, correcoes divergentes {}",
