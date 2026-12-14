@@ -628,7 +628,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         for c in 0..neighbors.len() {
             let qx = i32::from_le_bytes(bytes[probe_quant_offset + c * 8..probe_quant_offset + c * 8 + 4].try_into()?);
             let qy = i32::from_le_bytes(bytes[probe_quant_offset + c * 8 + 4..probe_quant_offset + c * 8 + 8].try_into()?);
-            if qx as i64 != quantize_fixed(probe_values[c][0] * INV_SCALE * SCALE) || qy as i64 != quantize_fixed(probe_values[c][1] * INV_SCALE * SCALE) {
+            if qx as i64 != quantize_fixed(probe_values[c][0]) || qy as i64 != quantize_fixed(probe_values[c][1]) {
                 identical_input_quantization_mismatches += 1;
             }
         }
