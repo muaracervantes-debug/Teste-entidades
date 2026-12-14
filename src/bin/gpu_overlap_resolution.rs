@@ -274,13 +274,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 var<storage, read_write> apply_positions: array<vec2<f32>>;
                 @group(2) @binding(1)
                 var<storage, read> correction_values: array<vec2<i32>>;
+                @group(2) @binding(2)
+                var<storage, read_write> rounded_corrections: array<vec2<f32>>;
+
+                // Materialize the f32 conversion before position addition. A separate
+                // dispatch prevents contraction of conversion/scaling with the add.
+                @compute @workgroup_size(256)
+                fn convert_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
+                    let index = id.x;
+                    if (index >= arrayLength(&rounded_corrections)) { return; }
+                    rounded_corrections[index] = vec2<f32>(correction_values[index]) * INV_SCALE;
+                }
 
                 @compute @workgroup_size(256)
                 fn apply_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
                     let index = id.x;
                     if (index >= arrayLength(&apply_positions)) { return; }
-                    let correction = vec2<f32>(correction_values[index]) * INV_SCALE;
-                    apply_positions[index] = apply_positions[index] + correction;
+                    apply_positions[index] = apply_positions[index] + rounded_corrections[index];
                 }
             "#
             .into(),
@@ -292,6 +302,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         layout: None,
         module: &shader,
         entry_point: Some("accumulate_agent_correction"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
+    let convert_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("jacobi-convert-corrections"),
+        layout: None,
+        module: &shader,
+        entry_point: Some("convert_corrections"),
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
@@ -345,6 +363,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        let rounded_correction_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("jacobi-rounded-f32-corrections"),
+            size: (population as u64) * 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("jacobi-position-readback"),
             size: (population as u64) * 8,
@@ -374,6 +398,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 },
             ],
         });
+        let convert_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("jacobi-convert-bind-group"),
+            layout: &convert_pipeline.get_bind_group_layout(2),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: correction_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: rounded_correction_buffer.as_entire_binding(),
+                },
+            ],
+        });
         let apply_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("jacobi-apply-bind-group"),
             layout: &apply_pipeline.get_bind_group_layout(2),
@@ -383,8 +421,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     resource: position_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: correction_buffer.as_entire_binding(),
+                    binding: 2,
+                    resource: rounded_correction_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -426,6 +464,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     });
                     pass.set_pipeline(&accumulate_pipeline);
                     pass.set_bind_group(1, &accumulate_bind_group, &[]);
+                    pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+                }
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("jacobi-convert-pass"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&convert_pipeline);
+                    pass.set_bind_group(2, &convert_bind_group, &[]);
                     pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
                 }
                 {
@@ -493,6 +540,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                         &neighbor_offsets_buffer,
                         &neighbors_buffer,
                         &accumulate_pipeline,
+                        &convert_pipeline,
                         &apply_pipeline,
                     )?;
                     let debug_report = build_debug_report(
@@ -743,6 +791,7 @@ fn run_gpu_diagnostic(
     neighbor_offsets_buffer: &wgpu::Buffer,
     neighbors_buffer: &wgpu::Buffer,
     accumulate_pipeline: &wgpu::ComputePipeline,
+    convert_pipeline: &wgpu::ComputePipeline,
     apply_pipeline: &wgpu::ComputePipeline,
 ) -> Result<Vec<JacobiTraceStep>, Box<dyn Error>> {
     let population = initial_positions.len();
@@ -760,6 +809,12 @@ fn run_gpu_diagnostic(
         label: Some("jacobi-debug-corrections"),
         size: population as u64 * 8,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let rounded_correction_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("jacobi-debug-rounded-corrections"),
+        size: population as u64 * 8,
+        usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
     let correction_readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -796,6 +851,20 @@ fn run_gpu_diagnostic(
             },
         ],
     });
+    let convert_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("jacobi-debug-convert-bind-group"),
+        layout: &convert_pipeline.get_bind_group_layout(2),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: correction_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: rounded_correction_buffer.as_entire_binding(),
+            },
+        ],
+    });
     let apply_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("jacobi-debug-apply-bind-group"),
         layout: &apply_pipeline.get_bind_group_layout(2),
@@ -805,8 +874,8 @@ fn run_gpu_diagnostic(
                 resource: position_buffer.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 1,
-                resource: correction_buffer.as_entire_binding(),
+                binding: 2,
+                resource: rounded_correction_buffer.as_entire_binding(),
             },
         ],
     });
@@ -832,6 +901,15 @@ fn run_gpu_diagnostic(
             0,
             population as u64 * 8,
         );
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("jacobi-debug-convert-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(convert_pipeline);
+            pass.set_bind_group(2, &convert_bind_group, &[]);
+            pass.dispatch_workgroups((population as u32).div_ceil(WORKGROUP_SIZE), 1, 1);
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("jacobi-debug-apply-pass"),
