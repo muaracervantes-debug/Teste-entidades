@@ -321,7 +321,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         timeout: Some(Duration::from_secs(120)),
     })?;
     rx.recv_timeout(Duration::from_secs(120))??;
-    let bytes = slice.get_mapped_range();
+    let bytes = slice.get_mapped_range()?;
 
     let mut mismatch_counts = [0usize; 15];
     let mut first_mismatch: [Option<(usize, u32, u32)>; 15] = [None; 15];
