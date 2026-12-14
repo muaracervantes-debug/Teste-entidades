@@ -6,10 +6,10 @@ const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const EPSILON: f32 = 0.002;
 const WG: u32 = 256;
-const STAGES: [&str; 14] = [
+const STAGES: [&str; 15] = [
     "dx", "dy", "dx_squared", "dy_squared", "distance_squared", "distance",
     "normal_x", "normal_y", "penetration", "normal_x_times_penetration",
-    "normal_y_times_penetration", "correction_x", "correction_y", "scaled_x",
+    "normal_y_times_penetration", "correction_x", "correction_y", "scaled_x", "scaled_y",
 ];
 
 #[repr(C)]
@@ -107,7 +107,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     for (i, list) in adjacency.iter().enumerate() {
         for &j in list { pairs.push(Pair { ij: [i as u32, j] }); }
     }
-    let cpu_values: Vec<[f32; 14]> = pairs.iter().map(|pair| {
+    let cpu_values: Vec<[f32; 15]> = pairs.iter().map(|pair| {
         let i = pair.ij[0] as usize;
         let j = pair.ij[1] as usize;
         let dx = positions[i][0] - positions[j][0];
@@ -129,7 +129,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let cx = nx_pen * 0.5 * 0.8;
         let cy = ny_pen * 0.5 * 0.8;
         [dx, dy, dx2, dy2, ds, distance, normal[0], normal[1],
-         penetration, nx_pen, ny_pen, cx, cy, cx * SCALE]
+         penetration, nx_pen, ny_pen, cx, cy, cx * SCALE, cy * SCALE]
     }).collect();
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -182,7 +182,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
-                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0;
+                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;
                 for (var k = 0u; k < 14u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
@@ -245,11 +245,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     rx.recv_timeout(Duration::from_secs(120))??;
     let bytes = slice.get_mapped_range();
 
-    let mut mismatch_counts = [0usize; 14];
-    let mut first_mismatch: [Option<(usize, u32, u32)>; 14] = [None; 14];
+    let mut mismatch_counts = [0usize; 15];
+    let mut first_mismatch: [Option<(usize, u32, u32)>; 15] = [None; 14];
     for (contact, values) in cpu_values.iter().enumerate() {
         let base = contact * 64;
-        for stage in 0..14 {
+        for stage in 0..15 {
             let gpu_bits = u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
             let cpu_bits = values[stage].to_bits();
             if gpu_bits != cpu_bits {
