@@ -392,16 +392,28 @@ async fn run() -> Result<(), Box<dyn Error>> {
         label: Some("audit-convert-bg"),
         layout: &convert.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 3, resource: corrbuf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: roundedbuf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: corrbuf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: roundedbuf.as_entire_binding(),
+            },
         ],
     });
     let apply_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("audit-apply-bg"),
         layout: &apply.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: posbuf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: roundedbuf.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: posbuf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: roundedbuf.as_entire_binding(),
+            },
         ],
     });
     let mut iterations = Vec::new();
