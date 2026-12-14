@@ -635,8 +635,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         for i in 0..N {
             let x = i32::from_le_bytes(bytes[probe_accum_offset + i * 8..probe_accum_offset + i * 8 + 4].try_into()?);
             let y = i32::from_le_bytes(bytes[probe_accum_offset + i * 8 + 4..probe_accum_offset + i * 8 + 8].try_into()?);
-            let expected_x: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][0] * INV_SCALE * SCALE)).sum();
-            let expected_y: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][1] * INV_SCALE * SCALE)).sum();
+            let expected_x: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][0])).sum();
+            let expected_y: i64 = (offsets[i] as usize..offsets[i + 1] as usize).map(|c| quantize_fixed(probe_values[c][1])).sum();
             if x as i64 != expected_x || y as i64 != expected_y { identical_input_accumulator_mismatches += 1; }
         }
         let mut maxcpu = 0i64;
