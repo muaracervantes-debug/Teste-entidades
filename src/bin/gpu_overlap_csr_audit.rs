@@ -6,7 +6,7 @@ const N: usize = 100_000;
 const DIAMETER: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const INV_SCALE: f32 = 0.000001;
-const QUANTIZATION_TIE_EPSILON: f32 = 0.001;
+const QUANTIZATION_TIE_EPSILON: f32 = 0.002;
 
 fn quantize_fixed(value: f32) -> i64 {
     let scaled = (value * SCALE).abs();
@@ -249,7 +249,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         struct ContactDebug { distance_squared:f32, is_active:u32, normal:vec2<f32>, correction:vec2<f32>, quantized:vec2<i32>, scaled:vec2<f32>, rounded_magnitude:vec2<f32> };
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
         const D:f32=0.009; const S:f32=1000000.0; const INV_S:f32=0.000001;
-        fn quant(v:f32)->i32 {let x=v*S;let magnitude=abs(x);let lower=floor(magnitude);let fraction=magnitude-lower;let m=select(floor(magnitude+0.5),lower,abs(fraction-0.5)<=0.001);if(x<0.0){return -i32(m);}return i32(m);}
+        fn quant(v:f32)->i32 {let x=v*S;let magnitude=abs(x);let lower=floor(magnitude);let fraction=magnitude-lower;let m=select(floor(magnitude+0.5),lower,abs(fraction-0.5)<=0.002);if(x<0.0){return -i32(m);}return i32(m);}
         @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {
             let i=gid.x;if(i>=arrayLength(&pos)){return;}
             let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
