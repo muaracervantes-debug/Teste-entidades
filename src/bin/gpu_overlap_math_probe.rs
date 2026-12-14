@@ -3,6 +3,7 @@ use std::{error::Error, fs::File, io::BufReader, sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
 const D: f32 = 0.009;
+const SCALE: f32 = 1_000_000.0;
 const WG: u32 = 256;
 const STAGES: [&str; 15] = [
     "dx",
