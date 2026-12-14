@@ -3,8 +3,6 @@ use std::{error::Error, fs::File, io::BufReader, sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
 const D: f32 = 0.009;
-const SCALE: f32 = 1_000_000.0;
-const EPSILON: f32 = 0.002;
 const WG: u32 = 256;
 const STAGES: [&str; 15] = [
     "dx", "dy", "dx_squared", "dy_squared", "distance_squared", "distance",
@@ -30,14 +28,6 @@ struct Pair { ij: [u32; 2] }
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Probe { bits: [u32; 16] }
 
-fn quant(v: f32) -> i64 {
-    let x = (v * SCALE).abs();
-    let lower = x.floor();
-    let fraction = x - lower;
-    let rounded = if (fraction - 0.5).abs() <= EPSILON { lower } else { (x + 0.5).floor() };
-    let value = rounded as i64;
-    if v.is_sign_negative() { -value } else { value }
-}
 
 fn main() {
     if let Err(error) = pollster::block_on(run()) {
@@ -56,9 +46,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
     if offsets.len() != n + 1 || offsets.last().copied() != Some(neighbors.len() as u32) {
         return Err("Snapshot CSR invalido: offsets/neighbors nao correspondem".into());
     }
-    let mut pairs = Vec::new();
-    for (i, list) in adjacency.iter().enumerate() {
-        for &j in list {
+    let mut pairs = Vec::with_capacity(neighbors.len());
+    for i in 0..n {
+        let start = offsets[i] as usize;
+        let end = offsets[i + 1] as usize;
+        if start > end || end > neighbors.len() {
+            return Err(format!("Snapshot CSR invalido no agente {i}").into());
+        }
+        for &j in &neighbors[start..end] {
+            if j as usize >= n {
+                return Err(format!("Indice de vizinho invalido: {j}").into());
+            }
             pairs.push(Pair { ij: [i as u32, j] });
         }
     }
@@ -263,8 +261,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     println!(
-        "Snapshot: CPU apos 3 iteracoes; contatos direcionados: {}",
-        pairs.len()
+        "Snapshot: CPU antes da iteracao {}; contatos direcionados: {}",
+        snapshot.iteration, pairs.len()
     );
     for stage in 0..15 {
         match first_mismatch[stage] {
