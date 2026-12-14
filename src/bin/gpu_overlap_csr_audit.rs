@@ -32,8 +32,19 @@ const ITERATIONS: usize = 8;
 const WG: u32 = 256;
 const CONTACT_DEBUG_STRIDE: u64 = 48;
 const QUANTIZATION_EPSILON_SWEEP: [f32; 13] = [
-    0.0, 0.0005, 0.001, 0.0015, 0.001953125, 0.002, 0.0021, 0.002197265625,
-    0.00225, 0.0025, 0.003, 0.005, 0.01,
+    0.0,
+    0.0005,
+    0.001,
+    0.0015,
+    0.001953125,
+    0.002,
+    0.0021,
+    0.002197265625,
+    0.00225,
+    0.0025,
+    0.003,
+    0.005,
+    0.01,
 ];
 
 fn ordered_float_bits(value: f32) -> u32 {
@@ -577,8 +588,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     }
                     let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
                     let gpu_ds = f32::from_le_bytes(bytes[base..base + 4].try_into()?);
-                    let gpu_active =
-                        u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
+                    let gpu_active = u32::from_le_bytes(bytes[base + 4..base + 8].try_into()?) != 0;
                     let gpu_normal = [
                         f32::from_le_bytes(bytes[base + 8..base + 12].try_into()?),
                         f32::from_le_bytes(bytes[base + 12..base + 16].try_into()?),
@@ -736,10 +746,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
             for agent in 0..N {
                 for csr_index in offsets[agent] as usize..offsets[agent + 1] as usize {
                     let neighbor = neighbors[csr_index] as usize;
-                    let dx = diagnostic_cpu_positions[agent][0]
-                        - diagnostic_cpu_positions[neighbor][0];
-                    let dy = diagnostic_cpu_positions[agent][1]
-                        - diagnostic_cpu_positions[neighbor][1];
+                    let dx =
+                        diagnostic_cpu_positions[agent][0] - diagnostic_cpu_positions[neighbor][0];
+                    let dy =
+                        diagnostic_cpu_positions[agent][1] - diagnostic_cpu_positions[neighbor][1];
                     let ds = dx * dx + dy * dy;
                     let cpu_active = ds < DIAMETER * DIAMETER;
                     let base = N * 32 + csr_index * CONTACT_DEBUG_STRIDE as usize;
