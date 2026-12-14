@@ -38,8 +38,58 @@ pub(crate) fn overlaps(world: &World, a: usize, b: usize) -> bool {
     let agents = world.agents();
     let lhs = &agents[a];
     let rhs = &agents[b];
-    let dx = f64::from(lhs.position.x) - f64::from(rhs.position.x);
-    let dy = f64::from(lhs.position.y) - f64::from(rhs.position.y);
-    let radii = f64::from(lhs.radius) + f64::from(rhs.radius);
+    let dx = lhs.position.x - rhs.position.x;
+    let dy = lhs.position.y - rhs.position.y;
+    let radii = lhs.radius + rhs.radius;
     dx * dx + dy * dy < radii * radii
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::Agent;
+    use glam::Vec2;
+
+    fn world_with_pair(a: Vec2, radius_a: f32, b: Vec2, radius_b: f32) -> World {
+        World::new(vec![
+            Agent::new(a, radius_a, 1.0),
+            Agent::new(b, radius_b, 1.0),
+        ])
+    }
+
+    #[test]
+    fn overlap_uses_f32_arithmetic_and_excludes_exact_tangency() {
+        let tangent = world_with_pair(
+            Vec2::new(0.0, 0.0), 1.0,
+            Vec2::new(2.0, 0.0), 1.0,
+        );
+        assert!(!overlaps(&tangent, 0, 1));
+
+        let penetrating = world_with_pair(
+            Vec2::new(0.0, 0.0), 1.0,
+            Vec2::new(1.999, 0.0), 1.0,
+        );
+        assert!(overlaps(&penetrating, 0, 1));
+
+        let separated = world_with_pair(
+            Vec2::new(0.0, 0.0), 1.0,
+            Vec2::new(2.001, 0.0), 1.0,
+        );
+        assert!(!overlaps(&separated, 0, 1));
+    }
+
+    #[test]
+    fn overlap_handles_varied_scales_and_negative_coordinates() {
+        let cases = [
+            (Vec2::new(-1000.0, -1000.0), 2.0, Vec2::new(-1001.0, -1000.0), 0.5, true),
+            (Vec2::new(0.0, 0.0), 0.0, Vec2::new(0.0, 0.0), 0.0, false),
+            (Vec2::new(1.0e-4, -1.0e-4), 1.0e-4, Vec2::new(2.0e-4, -1.0e-4), 1.0e-4, true),
+            (Vec2::new(1.0e6, 1.0e6), 4.0, Vec2::new(1.0e6 + 7.0, 1.0e6), 4.0, true),
+        ];
+
+        for (a, ra, b, rb, expected) in cases {
+            let world = world_with_pair(a, ra, b, rb);
+            assert_eq!(overlaps(&world, 0, 1), expected, "case: {a:?}, {ra}, {b:?}, {rb}");
+        }
+    }
 }
