@@ -545,8 +545,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let normal = if ds > 1e-12 { [dx / distance, dy / distance] }
                     else if ((agent as u32) + neighbor as u32) % 2 == 0 { [if agent < neighbor { 1.0 } else { -1.0 }, 0.0] }
                     else { [0.0, if agent < neighbor { 1.0 } else { -1.0 }] };
-                [normal[0] * (DIAMETER - distance) * 0.5 * 0.8 * SCALE,
-                 normal[1] * (DIAMETER - distance) * 0.5 * 0.8 * SCALE]
+                [normal[0] * (DIAMETER - distance) * 0.5 * 0.8,
+                 normal[1] * (DIAMETER - distance) * 0.5 * 0.8]
             } else { [0.0, 0.0] }
         }).collect();
         queue.write_buffer(&probe_input_buffer, 0, bytemuck::cast_slice(&probe_values));
@@ -564,12 +564,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe-quantize"), timestamp_writes: None });
-            p.set_pipeline(&probe_quantize); p.set_bind_group(0, &probe_quantize_bg, []);
+            p.set_pipeline(&probe_quantize); p.set_bind_group(0, &probe_quantize_bg, &[]);
             p.dispatch_workgroups((neighbors.len() as u32).div_ceil(WG), 1, 1);
         }
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe-accumulate"), timestamp_writes: None });
-            p.set_pipeline(&probe_accumulate); p.set_bind_group(0, &probe_accumulate_bg, []);
+            p.set_pipeline(&probe_accumulate); p.set_bind_group(0, &probe_accumulate_bg, &[]);
             p.dispatch_workgroups((N as u32).div_ceil(WG), 1, 1);
         }
         enc.copy_buffer_to_buffer(&probe_quantized_buffer, 0, &rb, N as u64 * 32 + neighbors.len() as u64 * CONTACT_DEBUG_STRIDE, neighbors.len() as u64 * 8);
