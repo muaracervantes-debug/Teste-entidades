@@ -47,6 +47,19 @@ struct Probe {
     bits: [u32; 16],
 }
 
+fn ordered_float_bits(value: f32) -> u32 {
+    let bits = value.to_bits();
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits | 0x8000_0000
+    }
+}
+
+fn ulp_distance(a: f32, b: f32) -> u32 {
+    ordered_float_bits(a).abs_diff(ordered_float_bits(b))
+}
+
 fn main() {
     if let Err(error) = pollster::block_on(run()) {
         eprintln!("{error}");
@@ -271,17 +284,31 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let bytes = slice.get_mapped_range()?;
 
     let mut mismatch_counts = [0usize; 15];
-    let mut first_mismatch: [Option<(usize, u32, u32)>; 15] = [None; 15];
+    let mut max_ulp_distances = [0u32; 15];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 15] =
+        [None; 15];
     for (contact, values) in cpu_values.iter().enumerate() {
         let base = contact * 64;
         for stage in 0..15 {
             let gpu_bits =
                 u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
             let cpu_bits = values[stage].to_bits();
+            let gpu_value = f32::from_bits(gpu_bits);
+            let ulps = ulp_distance(values[stage], gpu_value);
+            max_ulp_distances[stage] = max_ulp_distances[stage].max(ulps);
             if gpu_bits != cpu_bits {
                 mismatch_counts[stage] += 1;
                 if first_mismatch[stage].is_none() {
-                    first_mismatch[stage] = Some((contact, cpu_bits, gpu_bits));
+                    first_mismatch[stage] = Some((
+                        contact,
+                        pairs[contact].ij[0],
+                        pairs[contact].ij[1],
+                        cpu_bits,
+                        gpu_bits,
+                        values[stage],
+                        gpu_value,
+                        ulps,
+                    ));
                 }
             }
         }
@@ -293,11 +320,25 @@ async fn run() -> Result<(), Box<dyn Error>> {
     );
     for stage in 0..15 {
         match first_mismatch[stage] {
-            Some((contact, cpu, gpu)) => println!(
-                "{}: divergencias={} primeiro_contato={} CPU=0x{:08x} GPU=0x{:08x}",
-                STAGES[stage], mismatch_counts[stage], contact, cpu, gpu
+            Some((contact, i, j, cpu_bits, gpu_bits, cpu, gpu, ulps)) => println!(
+                "{}: divergencias={} max_ulp={} primeiro_contato={} par=({}, {}) CPU={:.9e} [0x{:08x}] GPU={:.9e} [0x{:08x}] delta_ulp={}",
+                STAGES[stage],
+                mismatch_counts[stage],
+                max_ulp_distances[stage],
+                contact,
+                i,
+                j,
+                cpu,
+                cpu_bits,
+                gpu,
+                gpu_bits,
+                ulps
             ),
-            None => println!("{}: divergencias=0", STAGES[stage]),
+            None => println!(
+                "{}: divergencias=0 max_ulp={}",
+                STAGES[stage],
+                max_ulp_distances[stage]
+            ),
         }
     }
     drop(bytes);
