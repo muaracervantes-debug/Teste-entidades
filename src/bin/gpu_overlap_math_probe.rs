@@ -99,7 +99,6 @@ fn deterministic_sqrt(value: f32) -> f32 {
     estimate
 }
 
-
 fn quantize_fixed(value: f32) -> i64 {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
@@ -110,7 +109,11 @@ fn quantize_fixed(value: f32) -> i64 {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() { -magnitude } else { magnitude }
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 fn ordered_float_bits(value: f32) -> u32 {
@@ -600,8 +603,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     );
     println!(
         "Erro maximo posicao apos quantizacao baseline={:.9e} inverseSqrt={:.9e}",
-        baseline_max_position_abs_error,
-        inverse_max_position_abs_error
+        baseline_max_position_abs_error, inverse_max_position_abs_error
     );
 
     println!(
