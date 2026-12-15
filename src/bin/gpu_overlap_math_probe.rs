@@ -541,6 +541,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     for agent in 0..n {
         let mut baseline_entity_mismatch = false;
         let mut inverse_entity_mismatch = false;
+        let mut baseline_position_mismatch = false;
+        let mut inverse_position_mismatch = false;
         for axis in 0..2 {
             if baseline_cpu_totals[agent][axis] != baseline_gpu_totals[agent][axis] {
                 baseline_entity_mismatch = true;
@@ -559,20 +561,26 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let inverse_gpu_position =
                 positions[agent][axis] + inverse_gpu_totals[agent][axis] as f32 * INV_SCALE;
             if baseline_cpu_position.to_bits() != baseline_gpu_position.to_bits() {
-                    baseline_max_position_abs_error = baseline_max_position_abs_error
+                baseline_position_mismatch = true;
+                baseline_max_position_abs_error = baseline_max_position_abs_error
                     .max((baseline_cpu_position - baseline_gpu_position).abs());
             }
             if inverse_cpu_position.to_bits() != inverse_gpu_position.to_bits() {
-                    inverse_max_position_abs_error = inverse_max_position_abs_error
+                inverse_position_mismatch = true;
+                inverse_max_position_abs_error = inverse_max_position_abs_error
                     .max((inverse_cpu_position - inverse_gpu_position).abs());
             }
         }
         if baseline_entity_mismatch {
             baseline_accumulator_mismatch_entities += 1;
-            baseline_position_mismatch_entities += 1;
         }
         if inverse_entity_mismatch {
             inverse_accumulator_mismatch_entities += 1;
+        }
+        if baseline_position_mismatch {
+            baseline_position_mismatch_entities += 1;
+        }
+        if inverse_position_mismatch {
             inverse_position_mismatch_entities += 1;
         }
     }
@@ -584,7 +592,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         baseline_position_mismatch_entities
     );
     println!(
-        "Quantizacao/acumulacao inverseSqrt: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_acumulador_divergente={}",
+        "Quantizacao/acumulacao inverseSqrt: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_posicao_divergente={}",
         inverse_contact_quantization_mismatches,
         inverse_accumulator_mismatch_entities,
         inverse_accumulator_component_mismatches,
