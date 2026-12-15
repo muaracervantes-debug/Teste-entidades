@@ -98,6 +98,20 @@ fn deterministic_sqrt(value: f32) -> f32 {
     estimate
 }
 
+
+fn quantize_fixed(value: f32) -> i64 {
+    let scaled = (value * SCALE).abs();
+    let lower = scaled.floor();
+    let fraction = scaled - lower;
+    let rounded = if (fraction - 0.5).abs() <= 0.002 {
+        lower
+    } else {
+        (scaled + 0.5).floor()
+    };
+    let magnitude = rounded as i64;
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
+
 fn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
     if bits & 0x8000_0000 != 0 {
@@ -478,6 +492,109 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    // Avalia o efeito da quantizacao fixa e da acumulacao por entidade
+    // usando os valores efetivamente produzidos pela GPU para cada contato.
+    // A quantizacao e reproduzida no host com a mesma regra do audit CSR.
+    let mut baseline_cpu_totals = vec![[0i64; 2]; n];
+    let mut baseline_gpu_totals = vec![[0i64; 2]; n];
+    let mut inverse_cpu_totals = vec![[0i64; 2]; n];
+    let mut inverse_gpu_totals = vec![[0i64; 2]; n];
+    let mut baseline_contact_quantization_mismatches = 0usize;
+    let mut inverse_contact_quantization_mismatches = 0usize;
+    for (contact, pair) in pairs.iter().enumerate() {
+        let agent = pair.ij[0] as usize;
+        let base = contact * std::mem::size_of::<Probe>();
+        for axis in 0..2 {
+            let baseline_stage = 11 + axis;
+            let inverse_stage = 51 + axis;
+            let baseline_gpu = f32::from_bits(u32::from_le_bytes(
+                bytes[base + baseline_stage * 4..base + baseline_stage * 4 + 4].try_into()?,
+            ));
+            let inverse_gpu = f32::from_bits(u32::from_le_bytes(
+                bytes[base + inverse_stage * 4..base + inverse_stage * 4 + 4].try_into()?,
+            ));
+            let baseline_cpu_q = quantize_fixed(cpu_values[contact][baseline_stage]);
+            let baseline_gpu_q = quantize_fixed(baseline_gpu);
+            let inverse_cpu_q = quantize_fixed(cpu_values[contact][inverse_stage]);
+            let inverse_gpu_q = quantize_fixed(inverse_gpu);
+            baseline_cpu_totals[agent][axis] += baseline_cpu_q;
+            baseline_gpu_totals[agent][axis] += baseline_gpu_q;
+            inverse_cpu_totals[agent][axis] += inverse_cpu_q;
+            inverse_gpu_totals[agent][axis] += inverse_gpu_q;
+            if baseline_cpu_q != baseline_gpu_q {
+                baseline_contact_quantization_mismatches += 1;
+            }
+            if inverse_cpu_q != inverse_gpu_q {
+                inverse_contact_quantization_mismatches += 1;
+            }
+        }
+    }
+    let mut baseline_accumulator_mismatch_entities = 0usize;
+    let mut inverse_accumulator_mismatch_entities = 0usize;
+    let mut baseline_accumulator_component_mismatches = 0usize;
+    let mut inverse_accumulator_component_mismatches = 0usize;
+    let mut baseline_position_mismatch_entities = 0usize;
+    let mut inverse_position_mismatch_entities = 0usize;
+    let mut baseline_max_position_abs_error = 0.0f32;
+    let mut inverse_max_position_abs_error = 0.0f32;
+    for agent in 0..n {
+        let mut baseline_entity_mismatch = false;
+        let mut inverse_entity_mismatch = false;
+        for axis in 0..2 {
+            if baseline_cpu_totals[agent][axis] != baseline_gpu_totals[agent][axis] {
+                baseline_entity_mismatch = true;
+                baseline_accumulator_component_mismatches += 1;
+            }
+            if inverse_cpu_totals[agent][axis] != inverse_gpu_totals[agent][axis] {
+                inverse_entity_mismatch = true;
+                inverse_accumulator_component_mismatches += 1;
+            }
+            let baseline_cpu_position =
+                positions[agent][axis] + baseline_cpu_totals[agent][axis] as f32 / SCALE;
+            let baseline_gpu_position =
+                positions[agent][axis] + baseline_gpu_totals[agent][axis] as f32 / SCALE;
+            let inverse_cpu_position =
+                positions[agent][axis] + inverse_cpu_totals[agent][axis] as f32 / SCALE;
+            let inverse_gpu_position =
+                positions[agent][axis] + inverse_gpu_totals[agent][axis] as f32 / SCALE;
+            if baseline_cpu_position.to_bits() != baseline_gpu_position.to_bits() {
+                baseline_max_position_abs_error = baseline_max_position_abs_error
+                    .max((baseline_cpu_position - baseline_gpu_position).abs());
+            }
+            if inverse_cpu_position.to_bits() != inverse_gpu_position.to_bits() {
+                inverse_max_position_abs_error = inverse_max_position_abs_error
+                    .max((inverse_cpu_position - inverse_gpu_position).abs());
+            }
+        }
+        if baseline_entity_mismatch {
+            baseline_accumulator_mismatch_entities += 1;
+            baseline_position_mismatch_entities += 1;
+        }
+        if inverse_entity_mismatch {
+            inverse_accumulator_mismatch_entities += 1;
+            inverse_position_mismatch_entities += 1;
+        }
+    }
+    println!(
+        "Quantizacao/acumulacao baseline: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_acumulador_divergente={}",
+        baseline_contact_quantization_mismatches,
+        baseline_accumulator_mismatch_entities,
+        baseline_accumulator_component_mismatches,
+        baseline_position_mismatch_entities
+    );
+    println!(
+        "Quantizacao/acumulacao inverseSqrt: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_acumulador_divergente={}",
+        inverse_contact_quantization_mismatches,
+        inverse_accumulator_mismatch_entities,
+        inverse_accumulator_component_mismatches,
+        inverse_position_mismatch_entities
+    );
+    println!(
+        "Erro maximo posicao apos quantizacao baseline={:.9e} inverseSqrt={:.9e}",
+        baseline_max_position_abs_error,
+        inverse_max_position_abs_error
+    );
+
     println!(
         "Snapshot: CPU antes da iteracao {}; contatos ativos direcionados: {}",
         snapshot.iteration,
