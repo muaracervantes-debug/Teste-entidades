@@ -116,6 +116,22 @@ fn quantize_fixed(value: f32) -> i64 {
     }
 }
 
+
+fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
+    let scaled = (value * SCALE).abs();
+    let lower = scaled.floor();
+    let fraction = scaled - lower;
+    let tie_distance = (fraction - 0.5).abs();
+    let rounded = if tie_distance <= 0.002 {
+        lower
+    } else {
+        (scaled + 0.5).floor()
+    };
+    let magnitude = rounded as i64;
+    let quantized = if value.is_sign_negative() { -magnitude } else { magnitude };
+    (scaled, lower, fraction, tie_distance, quantized)
+}
+
 fn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
     if bits & 0x8000_0000 != 0 {
@@ -530,6 +546,33 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             if inverse_cpu_q != inverse_gpu_q {
                 inverse_contact_quantization_mismatches += 1;
+                let cpu_value = cpu_values[contact][inverse_stage];
+                let (cpu_scaled, cpu_lower, cpu_fraction, cpu_tie_distance, _) =
+                    quantization_details(cpu_value);
+                let (gpu_scaled, gpu_lower, gpu_fraction, gpu_tie_distance, _) =
+                    quantization_details(inverse_gpu);
+                println!(
+                    "INVERSE_CONTACT_MISMATCH contato={} agente={} vizinho={} eixo={} CPU={:.10e} scaled={:.9} lower={:.0} fraction={:.9} tie_distance={:.9} tie={} q={} GPU={:.10e} scaled={:.9} lower={:.0} fraction={:.9} tie_distance={:.9} tie={} q={} delta_scaled={:.9}",
+                    contact,
+                    pair.ij[0],
+                    pair.ij[1],
+                    if axis == 0 { "x" } else { "y" },
+                    cpu_value,
+                    cpu_scaled,
+                    cpu_lower,
+                    cpu_fraction,
+                    cpu_tie_distance,
+                    cpu_tie_distance <= 0.002,
+                    inverse_cpu_q,
+                    inverse_gpu,
+                    gpu_scaled,
+                    gpu_lower,
+                    gpu_fraction,
+                    gpu_tie_distance,
+                    gpu_tie_distance <= 0.002,
+                    inverse_gpu_q,
+                    gpu_scaled - cpu_scaled
+                );
             }
         }
     }
@@ -579,6 +622,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         if inverse_entity_mismatch {
             inverse_accumulator_mismatch_entities += 1;
+            println!(
+                "INVERSE_ENTITY_MISMATCH agente={} CPU_total=({}, {}) GPU_total=({}, {}) posicao_base=({:.9e}, {:.9e}) CPU_pos=({:.9e}, {:.9e}) GPU_pos=({:.9e}, {:.9e}) delta_total=({}, {})",
+                agent,
+                inverse_cpu_totals[agent][0],
+                inverse_cpu_totals[agent][1],
+                inverse_gpu_totals[agent][0],
+                inverse_gpu_totals[agent][1],
+                positions[agent][0],
+                positions[agent][1],
+                positions[agent][0] + inverse_cpu_totals[agent][0] as f32 * INV_SCALE,
+                positions[agent][1] + inverse_cpu_totals[agent][1] as f32 * INV_SCALE,
+                positions[agent][0] + inverse_gpu_totals[agent][0] as f32 * INV_SCALE,
+                positions[agent][1] + inverse_gpu_totals[agent][1] as f32 * INV_SCALE,
+                inverse_gpu_totals[agent][0] - inverse_cpu_totals[agent][0],
+                inverse_gpu_totals[agent][1] - inverse_cpu_totals[agent][1]
+            );
         }
         if baseline_position_mismatch {
             baseline_position_mismatch_entities += 1;
