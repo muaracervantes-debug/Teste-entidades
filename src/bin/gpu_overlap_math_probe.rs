@@ -5,7 +5,7 @@ use wgpu::util::DeviceExt;
 const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const WG: u32 = 256;
-const STAGES: [&str; 45] = [
+const STAGES: [&str; 53] = [
     "dx",
     "dy",
     "dx_squared",
@@ -51,6 +51,14 @@ const STAGES: [&str; 45] = [
     "native_sqrt_reciprocal",
     "inverse_sqrt_builtin",
     "inverse_sqrt_product_x",
+    "inverse_sqrt_normal_x",
+    "inverse_sqrt_normal_y",
+    "inverse_sqrt_distance",
+    "inverse_sqrt_penetration",
+    "inverse_sqrt_normal_x_times_penetration",
+    "inverse_sqrt_normal_y_times_penetration",
+    "inverse_sqrt_correction_x",
+    "inverse_sqrt_correction_y",
 ];
 
 #[derive(Deserialize)]
@@ -74,7 +82,7 @@ struct Pair {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Probe {
-    bits: [u32; 45],
+    bits: [u32; 53],
 }
 
 fn deterministic_sqrt(value: f32) -> f32 {
@@ -142,7 +150,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let cpu_values: Vec<[f32; 45]> = pairs
+    let cpu_values: Vec<[f32; 53]> = pairs
         .iter()
         .map(|pair| {
             let i = pair.ij[0] as usize;
@@ -156,6 +164,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let native_sqrt_reciprocal = 1.0f32 / native_distance;
             let inverse_sqrt_builtin = 1.0f32 / ds.sqrt();
             let inverse_sqrt_product_x = dx * inverse_sqrt_builtin;
+            let inverse_sqrt_normal_x = dx * inverse_sqrt_builtin;
+            let inverse_sqrt_normal_y = dy * inverse_sqrt_builtin;
+            let inverse_sqrt_distance = ds * inverse_sqrt_builtin;
+            let inverse_sqrt_penetration = D - inverse_sqrt_distance;
+            let inverse_sqrt_normal_x_times_penetration =
+                inverse_sqrt_normal_x * inverse_sqrt_penetration;
+            let inverse_sqrt_normal_y_times_penetration =
+                inverse_sqrt_normal_y * inverse_sqrt_penetration;
+            let inverse_sqrt_correction_x =
+                inverse_sqrt_normal_x_times_penetration * 0.5 * 0.8;
+            let inverse_sqrt_correction_y =
+                inverse_sqrt_normal_y_times_penetration * 0.5 * 0.8;
             let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
             let mut sqrt_trace = [0.0f32; 26];
             sqrt_trace[0] = estimate;
@@ -231,6 +251,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 native_sqrt_reciprocal,
                 inverse_sqrt_builtin,
                 inverse_sqrt_product_x,
+                inverse_sqrt_normal_x,
+                inverse_sqrt_normal_y,
+                inverse_sqrt_distance,
+                inverse_sqrt_penetration,
+                inverse_sqrt_normal_x_times_penetration,
+                inverse_sqrt_normal_y_times_penetration,
+                inverse_sqrt_correction_x,
+                inverse_sqrt_correction_y,
             ]
         })
         .collect();
@@ -256,7 +284,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         source: wgpu::ShaderSource::Wgsl(
             r#"
             struct Pair { ij: vec2<u32> };
-            struct Probe { bits: array<u32, 45> };
+            struct Probe { bits: array<u32, 53> };
             @group(0) @binding(0) var<storage, read> positions: array<vec2<f32>>;
             @group(0) @binding(1) var<storage, read> pairs: array<Pair>;
             @group(0) @binding(2) var<storage, read_write> output: array<Probe>;
@@ -275,6 +303,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let native_sqrt_reciprocal = 1.0 / native_distance;
                 let inverse_sqrt_builtin = inverseSqrt(ds);
                 let inverse_sqrt_product_x = d.x * inverse_sqrt_builtin;
+                let inverse_sqrt_normal_x = d.x * inverse_sqrt_builtin;
+                let inverse_sqrt_normal_y = d.y * inverse_sqrt_builtin;
+                let inverse_sqrt_distance = ds * inverse_sqrt_builtin;
+                let inverse_sqrt_penetration = D - inverse_sqrt_distance;
+                let inverse_sqrt_normal_x_times_penetration =
+                    inverse_sqrt_normal_x * inverse_sqrt_penetration;
+                let inverse_sqrt_normal_y_times_penetration =
+                    inverse_sqrt_normal_y * inverse_sqrt_penetration;
+                let inverse_sqrt_correction_x =
+                    inverse_sqrt_normal_x_times_penetration * 0.5 * 0.8;
+                let inverse_sqrt_correction_y =
+                    inverse_sqrt_normal_y_times_penetration * 0.5 * 0.8;
                 var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);
                 var trace: array<f32, 26>;
                 trace[0] = estimate;
@@ -306,7 +346,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ny_pen = n.y * penetration;
                 let cx = nx_pen * 0.5 * 0.8;
                 let cy = ny_pen * 0.5 * 0.8;
-                var v: array<f32, 45>;
+                var v: array<f32, 53>;
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
@@ -318,7 +358,15 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[42] = native_sqrt_reciprocal;
                 v[43] = inverse_sqrt_builtin;
                 v[44] = inverse_sqrt_product_x;
-                for (var k = 0u; k < 45u; k = k + 1u) {
+                v[45] = inverse_sqrt_normal_x;
+                v[46] = inverse_sqrt_normal_y;
+                v[47] = inverse_sqrt_distance;
+                v[48] = inverse_sqrt_penetration;
+                v[49] = inverse_sqrt_normal_x_times_penetration;
+                v[50] = inverse_sqrt_normal_y_times_penetration;
+                v[51] = inverse_sqrt_correction_x;
+                v[52] = inverse_sqrt_correction_y;
+                for (var k = 0u; k < 53u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
             }
@@ -403,12 +451,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     rx.recv_timeout(Duration::from_secs(120))??;
     let bytes = slice.get_mapped_range()?;
 
-    let mut mismatch_counts = [0usize; 45];
-    let mut max_ulp_distances = [0u32; 45];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 45] = [None; 45];
+    let mut mismatch_counts = [0usize; 53];
+    let mut max_ulp_distances = [0u32; 53];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 53] = [None; 53];
     for (contact, values) in cpu_values.iter().enumerate() {
-        let base = contact * 180;
-        for stage in 0..45 {
+        let base = contact * 212;
+        for stage in 0..53 {
             let gpu_bits =
                 u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
             let cpu_bits = values[stage].to_bits();
