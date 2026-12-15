@@ -4,6 +4,7 @@ use wgpu::util::DeviceExt;
 
 const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
+const INV_SCALE: f32 = 0.000001;
 const WG: u32 = 256;
 const STAGES: [&str; 53] = [
     "dx",
@@ -550,19 +551,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 inverse_accumulator_component_mismatches += 1;
             }
             let baseline_cpu_position =
-                positions[agent][axis] + baseline_cpu_totals[agent][axis] as f32 / SCALE;
+                positions[agent][axis] + baseline_cpu_totals[agent][axis] as f32 * INV_SCALE;
             let baseline_gpu_position =
-                positions[agent][axis] + baseline_gpu_totals[agent][axis] as f32 / SCALE;
+                positions[agent][axis] + baseline_gpu_totals[agent][axis] as f32 * INV_SCALE;
             let inverse_cpu_position =
-                positions[agent][axis] + inverse_cpu_totals[agent][axis] as f32 / SCALE;
+                positions[agent][axis] + inverse_cpu_totals[agent][axis] as f32 * INV_SCALE;
             let inverse_gpu_position =
-                positions[agent][axis] + inverse_gpu_totals[agent][axis] as f32 / SCALE;
+                positions[agent][axis] + inverse_gpu_totals[agent][axis] as f32 * INV_SCALE;
             if baseline_cpu_position.to_bits() != baseline_gpu_position.to_bits() {
-                baseline_max_position_abs_error = baseline_max_position_abs_error
+                    baseline_max_position_abs_error = baseline_max_position_abs_error
                     .max((baseline_cpu_position - baseline_gpu_position).abs());
             }
             if inverse_cpu_position.to_bits() != inverse_gpu_position.to_bits() {
-                inverse_max_position_abs_error = inverse_max_position_abs_error
+                    inverse_max_position_abs_error = inverse_max_position_abs_error
                     .max((inverse_cpu_position - inverse_gpu_position).abs());
             }
         }
@@ -576,7 +577,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     println!(
-        "Quantizacao/acumulacao baseline: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_acumulador_divergente={}",
+        "Quantizacao/acumulacao baseline: divergencias_contato={} entidades_acumulador={} componentes_acumulador={} entidades_com_posicao_divergente={}",
         baseline_contact_quantization_mismatches,
         baseline_accumulator_mismatch_entities,
         baseline_accumulator_component_mismatches,
