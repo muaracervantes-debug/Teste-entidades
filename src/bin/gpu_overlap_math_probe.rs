@@ -285,8 +285,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let mut mismatch_counts = [0usize; 15];
     let mut max_ulp_distances = [0u32; 15];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 15] =
-        [None; 15];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 15] = [None; 15];
     for (contact, values) in cpu_values.iter().enumerate() {
         let base = contact * 64;
         for stage in 0..15 {
@@ -336,8 +335,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             ),
             None => println!(
                 "{}: divergencias=0 max_ulp={}",
-                STAGES[stage],
-                max_ulp_distances[stage]
+                STAGES[stage], max_ulp_distances[stage]
             ),
         }
     }
