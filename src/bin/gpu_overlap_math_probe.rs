@@ -5,7 +5,33 @@ use wgpu::util::DeviceExt;
 const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const WG: u32 = 256;
-const STAGES: [&str; 32] = [
+const STAGES: [&str; 42] = [
+    "sqrt_initial_estimate",
+    "sqrt_iter0_reciprocal",
+    "sqrt_iter0_division_quotient",
+    "sqrt_iter0_reciprocal_product",
+    "sqrt_iter0_sum",
+    "sqrt_iter0_estimate",
+    "sqrt_iter1_reciprocal",
+    "sqrt_iter1_division_quotient",
+    "sqrt_iter1_reciprocal_product",
+    "sqrt_iter1_sum",
+    "sqrt_iter1_estimate",
+    "sqrt_iter2_reciprocal",
+    "sqrt_iter2_division_quotient",
+    "sqrt_iter2_reciprocal_product",
+    "sqrt_iter2_sum",
+    "sqrt_iter2_estimate",
+    "sqrt_iter3_reciprocal",
+    "sqrt_iter3_division_quotient",
+    "sqrt_iter3_reciprocal_product",
+    "sqrt_iter3_sum",
+    "sqrt_iter3_estimate",
+    "sqrt_iter4_reciprocal",
+    "sqrt_iter4_division_quotient",
+    "sqrt_iter4_reciprocal_product",
+    "sqrt_iter4_sum",
+    "sqrt_iter4_estimate",
     "dx",
     "dy",
     "dx_squared",
@@ -22,22 +48,6 @@ const STAGES: [&str; 32] = [
     "scaled_x",
     "scaled_y",
     "distance_custom_sqrt",
-    "sqrt_initial_estimate",
-    "sqrt_iter0_quotient",
-    "sqrt_iter0_sum",
-    "sqrt_iter0_estimate",
-    "sqrt_iter1_quotient",
-    "sqrt_iter1_sum",
-    "sqrt_iter1_estimate",
-    "sqrt_iter2_quotient",
-    "sqrt_iter2_sum",
-    "sqrt_iter2_estimate",
-    "sqrt_iter3_quotient",
-    "sqrt_iter3_sum",
-    "sqrt_iter3_estimate",
-    "sqrt_iter4_quotient",
-    "sqrt_iter4_sum",
-    "sqrt_iter4_estimate",
 ];
 
 #[derive(Deserialize)]
@@ -61,7 +71,7 @@ struct Pair {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Probe {
-    bits: [u32; 32],
+    bits: [u32; 42],
 }
 
 fn deterministic_sqrt(value: f32) -> f32 {
@@ -129,7 +139,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let cpu_values: Vec<[f32; 32]> = pairs
+    let cpu_values: Vec<[f32; 42]> = pairs
         .iter()
         .map(|pair| {
             let i = pair.ij[0] as usize;
@@ -141,16 +151,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let ds = dx2 + dy2;
             let native_distance = ds.sqrt();
             let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
-            let mut sqrt_trace = [0.0f32; 16];
+            let mut sqrt_trace = [0.0f32; 26];
             sqrt_trace[0] = estimate;
             for iteration in 0..5 {
+                let reciprocal = 1.0f32 / estimate;
                 let quotient = ds / estimate;
+                let reciprocal_product = ds * reciprocal;
                 let sum = estimate + quotient;
                 estimate = sum * 0.5;
-                let base = 1 + iteration * 3;
-                sqrt_trace[base] = quotient;
-                sqrt_trace[base + 1] = sum;
-                sqrt_trace[base + 2] = estimate;
+                let base = 1 + iteration * 5;
+                sqrt_trace[base] = reciprocal;
+                sqrt_trace[base + 1] = quotient;
+                sqrt_trace[base + 2] = reciprocal_product;
+                sqrt_trace[base + 3] = sum;
+                sqrt_trace[base + 4] = estimate;
             }
             let distance = estimate;
             let normal = if ds > 1e-12 {
@@ -198,6 +212,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 sqrt_trace[13],
                 sqrt_trace[14],
                 sqrt_trace[15],
+                sqrt_trace[16],
+                sqrt_trace[17],
+                sqrt_trace[18],
+                sqrt_trace[19],
+                sqrt_trace[20],
+                sqrt_trace[21],
+                sqrt_trace[22],
+                sqrt_trace[23],
+                sqrt_trace[24],
+                sqrt_trace[25],
             ]
         })
         .collect();
@@ -223,7 +247,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         source: wgpu::ShaderSource::Wgsl(
             r#"
             struct Pair { ij: vec2<u32> };
-            struct Probe { bits: array<u32, 32> };
+            struct Probe { bits: array<u32, 42> };
             @group(0) @binding(0) var<storage, read> positions: array<vec2<f32>>;
             @group(0) @binding(1) var<storage, read> pairs: array<Pair>;
             @group(0) @binding(2) var<storage, read_write> output: array<Probe>;
@@ -240,16 +264,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ds = dx2 + dy2;
                 let native_distance = sqrt(ds);
                 var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);
-                var trace: array<f32, 16>;
+                var trace: array<f32, 26>;
                 trace[0] = estimate;
                 for (var iteration = 0u; iteration < 5u; iteration = iteration + 1u) {
+                    let reciprocal = 1.0 / estimate;
                     let quotient = ds / estimate;
+                    let reciprocal_product = ds * reciprocal;
                     let sum = estimate + quotient;
                     estimate = sum * 0.5;
-                    let base = 1u + iteration * 3u;
-                    trace[base] = quotient;
-                    trace[base + 1u] = sum;
-                    trace[base + 2u] = estimate;
+                    let base = 1u + iteration * 5u;
+                    trace[base] = reciprocal;
+                    trace[base + 1u] = quotient;
+                    trace[base + 2u] = reciprocal_product;
+                    trace[base + 3u] = sum;
+                    trace[base + 4u] = estimate;
                 }
                 let distance = estimate;
                 var n = vec2<f32>(0.0);
@@ -266,16 +294,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ny_pen = n.y * penetration;
                 let cx = nx_pen * 0.5 * 0.8;
                 let cy = ny_pen * 0.5 * 0.8;
-                var v: array<f32, 32>;
+                var v: array<f32, 42>;
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
                 v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;
                 v[15] = distance;
-                for (var k = 0u; k < 16u; k = k + 1u) {
+                for (var k = 0u; k < 26u; k = k + 1u) {
                     v[16u + k] = trace[k];
                 }
-                for (var k = 0u; k < 32u; k = k + 1u) {
+                for (var k = 0u; k < 42u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
             }
@@ -360,12 +388,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     rx.recv_timeout(Duration::from_secs(120))??;
     let bytes = slice.get_mapped_range()?;
 
-    let mut mismatch_counts = [0usize; 32];
-    let mut max_ulp_distances = [0u32; 32];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 32] = [None; 32];
+    let mut mismatch_counts = [0usize; 42];
+    let mut max_ulp_distances = [0u32; 42];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 42] = [None; 42];
     for (contact, values) in cpu_values.iter().enumerate() {
-        let base = contact * 128;
-        for stage in 0..32 {
+        let base = contact * 168;
+        for stage in 0..42 {
             let gpu_bits =
                 u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
             let cpu_bits = values[stage].to_bits();
