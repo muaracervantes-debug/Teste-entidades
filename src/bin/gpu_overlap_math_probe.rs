@@ -199,7 +199,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
                 v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;\n                v[15] = distance;
-                for (var k = 0u; k < 15u; k = k + 1u) {
+                for (var k = 0u; k < 16u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
             }
