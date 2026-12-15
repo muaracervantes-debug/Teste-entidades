@@ -6,9 +6,6 @@ const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const WG: u32 = 256;
 const STAGES: [&str; 45] = [
-    "native_sqrt_reciprocal",
-    "inverse_sqrt_builtin",
-    "inverse_sqrt_product_x",
     "dx",
     "dy",
     "dx_squared",
@@ -51,6 +48,9 @@ const STAGES: [&str; 45] = [
     "sqrt_iter4_reciprocal_product",
     "sqrt_iter4_sum",
     "sqrt_iter4_estimate",
+    "native_sqrt_reciprocal",
+    "inverse_sqrt_builtin",
+    "inverse_sqrt_product_x",
 ];
 
 #[derive(Deserialize)]
