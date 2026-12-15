@@ -422,7 +422,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         snapshot.iteration,
         pairs.len()
     );
-    for stage in 0..32 {
+    for stage in 0..STAGES.len() {
         match first_mismatch[stage] {
             Some((contact, i, j, cpu_bits, gpu_bits, cpu, gpu, ulps)) => println!(
                 "{}: divergencias={} max_ulp={} primeiro_contato={} par=({}, {}) CPU={:.9e} [0x{:08x}] GPU={:.9e} [0x{:08x}] delta_ulp={}",
