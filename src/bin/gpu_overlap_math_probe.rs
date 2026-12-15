@@ -143,7 +143,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 dx2,
                 dy2,
                 ds,
-                distance,
+                native_distance,
                 normal[0],
                 normal[1],
                 penetration,
