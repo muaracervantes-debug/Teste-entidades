@@ -5,7 +5,7 @@ use wgpu::util::DeviceExt;
 const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const WG: u32 = 256;
-const STAGES: [&str; 15] = [
+const STAGES: [&str; 16] = [
     "dx",
     "dy",
     "dx_squared",
@@ -21,6 +21,7 @@ const STAGES: [&str; 15] = [
     "correction_y",
     "scaled_x",
     "scaled_y",
+    "distance_custom_sqrt",
 ];
 
 #[derive(Deserialize)]
@@ -47,7 +48,7 @@ struct Probe {
     bits: [u32; 16],
 }
 
-fn ordered_float_bits(value: f32) -> u32 {
+fn deterministic_sqrt(value: f32) -> f32 {\n    if value == 0.0 {\n        return value;\n    }\n    let mut estimate = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);\n    for _ in 0..5 {\n        let quotient = value / estimate;\n        let sum = estimate + quotient;\n        estimate = sum * 0.5;\n    }\n    estimate\n}\n\nfn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
     if bits & 0x8000_0000 != 0 {
         !bits
@@ -109,7 +110,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let dx2 = dx * dx;
             let dy2 = dy * dy;
             let ds = dx2 + dy2;
-            let distance = ds.sqrt();
+            let native_distance = ds.sqrt();\n            let distance = deterministic_sqrt(ds);
             let normal = if ds > 1e-12 {
                 [dx / distance, dy / distance]
             } else if ((i as u32 + j as u32) & 1) == 0 {
@@ -178,7 +179,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let dx2 = d.x * d.x;
                 let dy2 = d.y * d.y;
                 let ds = dx2 + dy2;
-                let distance = sqrt(ds);
+                let native_distance = sqrt(ds);\n                var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);\n                for (var iteration = 0u; iteration < 5u; iteration = iteration + 1u) {\n                    let quotient = ds / estimate;\n                    let sum = estimate + quotient;\n                    estimate = sum * 0.5;\n                }\n                let distance = estimate;
                 var n = vec2<f32>(0.0);
                 if (ds > 1e-12) {
                     n = vec2<f32>(d.x / distance, d.y / distance);
@@ -195,9 +196,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let cy = ny_pen * 0.5 * 0.8;
                 var v: array<f32, 16>;
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
-                v[4] = ds; v[5] = distance; v[6] = n.x; v[7] = n.y;
+                v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
-                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;
+                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;\n                v[15] = distance;
                 for (var k = 0u; k < 15u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
@@ -283,12 +284,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     rx.recv_timeout(Duration::from_secs(120))??;
     let bytes = slice.get_mapped_range()?;
 
-    let mut mismatch_counts = [0usize; 15];
-    let mut max_ulp_distances = [0u32; 15];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 15] = [None; 15];
+    let mut mismatch_counts = [0usize; 16];
+    let mut max_ulp_distances = [0u32; 16];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 16] = [None; 16];
     for (contact, values) in cpu_values.iter().enumerate() {
         let base = contact * 64;
-        for stage in 0..15 {
+        for stage in 0..16 {
             let gpu_bits =
                 u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
             let cpu_bits = values[stage].to_bits();
