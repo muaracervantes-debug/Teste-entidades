@@ -113,7 +113,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let cpu_values: Vec<[f32; 15]> = pairs
+    let cpu_values: Vec<[f32; 16]> = pairs
         .iter()
         .map(|pair| {
             let i = pair.ij[0] as usize;
@@ -153,6 +153,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 cy,
                 cx * SCALE,
                 cy * SCALE,
+                distance,
             ]
         })
         .collect();
@@ -340,7 +341,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         snapshot.iteration,
         pairs.len()
     );
-    for stage in 0..15 {
+    for stage in 0..16 {
         match first_mismatch[stage] {
             Some((contact, i, j, cpu_bits, gpu_bits, cpu, gpu, ulps)) => println!(
                 "{}: divergencias={} max_ulp={} primeiro_contato={} par=({}, {}) CPU={:.9e} [0x{:08x}] GPU={:.9e} [0x{:08x}] delta_ulp={}",
