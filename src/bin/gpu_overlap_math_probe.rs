@@ -116,7 +116,6 @@ fn quantize_fixed(value: f32) -> i64 {
     }
 }
 
-
 fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
