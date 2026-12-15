@@ -172,10 +172,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 inverse_sqrt_normal_x * inverse_sqrt_penetration;
             let inverse_sqrt_normal_y_times_penetration =
                 inverse_sqrt_normal_y * inverse_sqrt_penetration;
-            let inverse_sqrt_correction_x =
-                inverse_sqrt_normal_x_times_penetration * 0.5 * 0.8;
-            let inverse_sqrt_correction_y =
-                inverse_sqrt_normal_y_times_penetration * 0.5 * 0.8;
+            let inverse_sqrt_correction_x = inverse_sqrt_normal_x_times_penetration * 0.5 * 0.8;
+            let inverse_sqrt_correction_y = inverse_sqrt_normal_y_times_penetration * 0.5 * 0.8;
             let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
             let mut sqrt_trace = [0.0f32; 26];
             sqrt_trace[0] = estimate;
