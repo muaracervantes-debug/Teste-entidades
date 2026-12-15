@@ -48,7 +48,20 @@ struct Probe {
     bits: [u32; 16],
 }
 
-fn deterministic_sqrt(value: f32) -> f32 {\n    if value == 0.0 {\n        return value;\n    }\n    let mut estimate = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);\n    for _ in 0..5 {\n        let quotient = value / estimate;\n        let sum = estimate + quotient;\n        estimate = sum * 0.5;\n    }\n    estimate\n}\n\nfn ordered_float_bits(value: f32) -> u32 {
+fn deterministic_sqrt(value: f32) -> f32 {
+    if value == 0.0 {
+        return value;
+    }
+    let mut estimate = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..5 {
+        let quotient = value / estimate;
+        let sum = estimate + quotient;
+        estimate = sum * 0.5;
+    }
+    estimate
+}
+
+fn ordered_float_bits(value: f32) -> u32 {
     let bits = value.to_bits();
     if bits & 0x8000_0000 != 0 {
         !bits
@@ -110,7 +123,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let dx2 = dx * dx;
             let dy2 = dy * dy;
             let ds = dx2 + dy2;
-            let native_distance = ds.sqrt();\n            let distance = deterministic_sqrt(ds);
+            let native_distance = ds.sqrt();
+            let distance = deterministic_sqrt(ds);
             let normal = if ds > 1e-12 {
                 [dx / distance, dy / distance]
             } else if ((i as u32 + j as u32) & 1) == 0 {
@@ -179,7 +193,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let dx2 = d.x * d.x;
                 let dy2 = d.y * d.y;
                 let ds = dx2 + dy2;
-                let native_distance = sqrt(ds);\n                var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);\n                for (var iteration = 0u; iteration < 5u; iteration = iteration + 1u) {\n                    let quotient = ds / estimate;\n                    let sum = estimate + quotient;\n                    estimate = sum * 0.5;\n                }\n                let distance = estimate;
+                let native_distance = sqrt(ds);
+                var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);
+                for (var iteration = 0u; iteration < 5u; iteration = iteration + 1u) {
+                    let quotient = ds / estimate;
+                    let sum = estimate + quotient;
+                    estimate = sum * 0.5;
+                }
+                let distance = estimate;
                 var n = vec2<f32>(0.0);
                 if (ds > 1e-12) {
                     n = vec2<f32>(d.x / distance, d.y / distance);
@@ -198,7 +219,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
-                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;\n                v[15] = distance;
+                v[11] = cx; v[12] = cy; v[13] = cx * 1000000.0; v[14] = cy * 1000000.0;
+                v[15] = distance;
                 for (var k = 0u; k < 16u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
