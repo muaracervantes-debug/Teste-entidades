@@ -128,7 +128,11 @@ fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
         (scaled + 0.5).floor()
     };
     let magnitude = rounded as i64;
-    let quantized = if value.is_sign_negative() { -magnitude } else { magnitude };
+    let quantized = if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    };
     (scaled, lower, fraction, tie_distance, quantized)
 }
 
