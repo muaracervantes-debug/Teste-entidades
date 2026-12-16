@@ -147,7 +147,8 @@ struct Iteration {
     max_abs_gpu_accumulator: i64,
     quantization_sweep: Vec<QuantizationSweep>,
     identical_input_quantization_mismatches: usize,
-    identical_input_accumulator_mismatches: usize,}
+    identical_input_accumulator_mismatches: usize,
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct V2 {
@@ -445,7 +446,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 binding: 9,
                 resource: probe_accumulated_buffer.as_entire_binding(),
             },
-        ],    });
+        ],
+    });
     let nbrbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("neighbors"),
         contents: bytemuck::cast_slice(&neighbors),
@@ -599,7 +601,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let neighbor = neighbors[c] as usize;
                 let dx = cpu_pos[agent][0] - cpu_pos[neighbor][0];
                 let dy = cpu_pos[agent][1] - cpu_pos[neighbor][1];
-                let ds = dx * dx + dy * dy;                if ds < DIAMETER * DIAMETER {
+                let ds = dx * dx + dy * dy;
+                if ds < DIAMETER * DIAMETER {
                     let distance = ds.sqrt();
                     let normal = if ds > 1e-12 {
                         [dx / distance, dy / distance]
@@ -748,7 +751,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut position_bit_mismatch_entities = 0usize;
         let mut position_component_mismatches = 0usize;
         let mut first_position_mismatch = None;
-        let mut max_position_abs_error = 0.0f32;        let mut max_position_ulp_distance = 0u32;
+        let mut max_position_abs_error = 0.0f32;
+        let mut max_position_ulp_distance = 0u32;
         if it == diagnostic_iteration - 1 {
             let mut mismatch_count = 0usize;
             for agent in 0..N {
@@ -897,7 +901,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         for i in 0..N {
             let base = N * 24 + i * 8;
             let gpu_position = [
-                f32::from_le_bytes(bytes[base..base + 4].try_into()?),                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
+                f32::from_le_bytes(bytes[base..base + 4].try_into()?),
+                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?), 
             ];
             let cpu_position = [
                 cpu_pos[i][0] + cpu_corr[i][0] as f32 * INV_SCALE,
@@ -1046,7 +1051,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         contacts: contacts.len(),
         csr_neighbors: neighbors.len(),
         csr_max_degree: max_degree,
-        csr_invalid_indices: invalid,        csr_non_monotonic_offsets: nonmono,
+        csr_invalid_indices: invalid,
+        csr_non_monotonic_offsets: nonmono,
         cpu_i32_overflow_entities: cpu_overflow,
         iterations,
         diagnostic_iteration,
