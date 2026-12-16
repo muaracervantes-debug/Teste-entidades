@@ -902,7 +902,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let base = N * 24 + i * 8;
             let gpu_position = [
                 f32::from_le_bytes(bytes[base..base + 4].try_into()?),
-                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?), 
+                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
             ];
             let cpu_position = [
                 cpu_pos[i][0] + cpu_corr[i][0] as f32 * INV_SCALE,
