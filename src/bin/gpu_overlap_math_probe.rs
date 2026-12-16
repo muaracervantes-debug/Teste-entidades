@@ -760,11 +760,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let pair = pairs[i].ij;
         if (pair == [26488, 26758] || pair == [26758, 26488]) {
             let base = i * std::mem::size_of::<Probe>();
-            println!("TARGET_CONTACT contact={} pair=({}, {})", i, pair[0], pair[1]);
+            println!(
+                "TARGET_CONTACT contact={} pair=({}, {})",
+                i, pair[0], pair[1]
+            );
             for stage in 0..STAGES.len() {
-                let gpu_bits = u32::from_le_bytes(
-                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
-                );
+                let gpu_bits =
+                    u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
                 let cpu_bits = cpu_values[i][stage].to_bits();
                 let gpu_value = f32::from_bits(gpu_bits);
                 println!(
