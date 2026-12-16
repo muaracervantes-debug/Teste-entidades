@@ -120,6 +120,37 @@ fn quantize_fixed(value: f32) -> i64 {
     quantize_fixed_with_epsilon(value, 0.002)
 }
 
+fn quantize_fixed_policy(value: f32, policy: &str) -> i64 {
+    let scaled = (value * SCALE).abs();
+    let lower = scaled.floor();
+    let fraction = scaled - lower;
+    let rounded = match policy {
+        "nearest_away" => (scaled + 0.5).floor(),
+        "nearest_even" => {
+            if fraction < 0.5 {
+                lower
+            } else if fraction > 0.5 {
+                lower + 1.0
+            } else if (lower as i64) % 2 == 0 {
+                lower
+            } else {
+                lower + 1.0
+            }
+        }
+        "truncate" => lower,
+        "epsilon_002" => {
+            if (fraction - 0.5).abs() <= 0.002 {
+                lower
+            } else {
+                (scaled + 0.5).floor()
+            }
+        }
+        _ => unreachable!("unknown quantization policy"),
+    };
+    let magnitude = rounded as i64;
+    if value.is_sign_negative() { -magnitude } else { magnitude }
+}
+
 fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
@@ -636,6 +667,65 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!(
             "INVERSE_EPSILON_SWEEP epsilon={:.9} divergencias_contato={} entidades_acumulador={} componentes_acumulador={}",
             epsilon, contact_mismatches, entity_mismatches, component_mismatches
+        );
+    }
+
+    // Compara politicas de arredondamento sem alterar o solver. Todas recebem
+    // exatamente os mesmos valores f32 de correcao calculados por CPU e GPU.
+    for policy in ["nearest_away", "nearest_even", "truncate", "epsilon_002"] {
+        let mut contact_mismatches = 0usize;
+        let mut cpu_totals = vec![[0i64; 2]; n];
+        let mut gpu_totals = vec![[0i64; 2]; n];
+        for (contact, pair) in pairs.iter().enumerate() {
+            let agent = pair.ij[0] as usize;
+            let base = contact * std::mem::size_of::<Probe>();
+            for axis in 0..2 {
+                let stage = 51 + axis;
+                let gpu_value = f32::from_bits(u32::from_le_bytes(
+                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
+                ));
+                let cpu_value = cpu_values[contact][stage];
+                let cpu_q = quantize_fixed_policy(cpu_value, policy);
+                let gpu_q = quantize_fixed_policy(gpu_value, policy);
+                cpu_totals[agent][axis] += cpu_q;
+                gpu_totals[agent][axis] += gpu_q;
+                if cpu_q != gpu_q {
+                    contact_mismatches += 1;
+                    if policy == "epsilon_002" {
+                        let (cpu_scaled, cpu_lower, cpu_fraction, cpu_tie_distance, _) =
+                            quantization_details(cpu_value);
+                        let (gpu_scaled, gpu_lower, gpu_fraction, gpu_tie_distance, _) =
+                            quantization_details(gpu_value);
+                        println!(
+                            "ROUNDING_BOUNDARY policy={} contact={} pair=({}, {}) axis={} CPU_bits=0x{:08x} CPU_scaled={:.9} CPU_lower={:.0} CPU_fraction={:.9} CPU_tie_distance={:.9} CPU_q={} GPU_bits=0x{:08x} GPU_scaled={:.9} GPU_lower={:.0} GPU_fraction={:.9} GPU_tie_distance={:.9} GPU_q={} scaled_delta={:.9}",
+                            policy, contact, pair.ij[0], pair.ij[1],
+                            if axis == 0 { "x" } else { "y" },
+                            cpu_value.to_bits(), cpu_scaled, cpu_lower, cpu_fraction,
+                            cpu_tie_distance, cpu_q, gpu_value.to_bits(), gpu_scaled,
+                            gpu_lower, gpu_fraction, gpu_tie_distance, gpu_q,
+                            gpu_scaled - cpu_scaled
+                        );
+                    }
+                }
+            }
+        }
+        let mut entity_mismatches = 0usize;
+        let mut component_mismatches = 0usize;
+        for agent in 0..n {
+            let mut entity_mismatch = false;
+            for axis in 0..2 {
+                if cpu_totals[agent][axis] != gpu_totals[agent][axis] {
+                    entity_mismatch = true;
+                    component_mismatches += 1;
+                }
+            }
+            if entity_mismatch {
+                entity_mismatches += 1;
+            }
+        }
+        println!(
+            "ROUNDING_POLICY policy={} contact_mismatches={} entity_mismatches={} component_mismatches={}",
+            policy, contact_mismatches, entity_mismatches, component_mismatches
         );
     }
 
