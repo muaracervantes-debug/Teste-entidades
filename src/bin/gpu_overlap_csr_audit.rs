@@ -147,8 +147,7 @@ struct Iteration {
     max_abs_gpu_accumulator: i64,
     quantization_sweep: Vec<QuantizationSweep>,
     identical_input_quantization_mismatches: usize,
-    identical_input_accumulator_mismatches: usize,
-}
+    identical_input_accumulator_mismatches: usize,}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct V2 {
@@ -297,8 +296,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         @group(0) @binding(5) var<storage,read_write> contact_debug:array<ContactDebug>;
         const D:f32=0.009; const S:f32=1000000.0; const INV_S:f32=0.000001;
         fn quant(v:f32)->i32 {let x=v*S;let magnitude=abs(x);let lower=floor(magnitude);let fraction=magnitude-lower;let m=select(floor(magnitude+0.5),lower,abs(fraction-0.5)<=0.002);if(x<0.0){return -i32(m);}return i32(m);}
-        @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {
-            let i=gid.x;if(i>=arrayLength(&pos)){return;}
+        @compute @workgroup_size(256) fn audit_csr_step(@builtin(global_invocation_id) gid:vec3<u32>) {            let i=gid.x;if(i>=arrayLength(&pos)){return;}
             let a=offs[i];let b=offs[i+1u];var total=vec2<i32>(0);var active_count=0u;var hash=2166136261u;
             for(var c=a;c<b;c=c+1u){
                 let j=nbrs[c];hash=(hash^j)*16777619u;
@@ -447,8 +445,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 binding: 9,
                 resource: probe_accumulated_buffer.as_entire_binding(),
             },
-        ],
-    });
+        ],    });
     let nbrbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("neighbors"),
         contents: bytemuck::cast_slice(&neighbors),
@@ -551,17 +548,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let mut diagnostic_contact_mismatches = 0usize;
     let mut cpu_pos = positions.clone();
     for it in 0..ITERATIONS {
-        if it == 3 {
-            let snapshot = MathProbeSnapshot {
-                iteration: it + 1,
-                positions: cpu_pos.clone(),
-                offsets: offsets.clone(),
-                neighbors: neighbors.clone(),
-            };
-            let file = fs::File::create("gpu-overlap-csr-snapshot.json")?;
-            serde_json::to_writer(std::io::BufWriter::new(file), &snapshot)?;
-            println!("Snapshot matematico salvo: gpu-overlap-csr-snapshot.json");
-        }
+        // Exporta o estado da CPU antes de cada iteracao para permitir
+        // comparar as politicas de quantizacao em varios pontos da simulacao.
+        let snapshot = MathProbeSnapshot {
+            iteration: it + 1,
+            positions: cpu_pos.clone(),
+            offsets: offsets.clone(),
+            neighbors: neighbors.clone(),
+        };
+        let snapshot_path = if it + 1 == 4 {
+            "gpu-overlap-csr-snapshot.json".to_string()
+        } else {
+            format!("gpu-overlap-csr-snapshot-iteration-{}.json", it + 1)
+        };
+        let file = fs::File::create(&snapshot_path)?;
+        serde_json::to_writer(std::io::BufWriter::new(file), &snapshot)?;
+        println!("Snapshot matematico salvo: {snapshot_path}");
         let mut cpu_corr = vec![[0i64; 2]; N];
         let mut cpu_active = vec![0u32; N];
         for i in 0..N {
@@ -597,8 +599,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let neighbor = neighbors[c] as usize;
                 let dx = cpu_pos[agent][0] - cpu_pos[neighbor][0];
                 let dy = cpu_pos[agent][1] - cpu_pos[neighbor][1];
-                let ds = dx * dx + dy * dy;
-                if ds < DIAMETER * DIAMETER {
+                let ds = dx * dx + dy * dy;                if ds < DIAMETER * DIAMETER {
                     let distance = ds.sqrt();
                     let normal = if ds > 1e-12 {
                         [dx / distance, dy / distance]
@@ -747,8 +748,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut position_bit_mismatch_entities = 0usize;
         let mut position_component_mismatches = 0usize;
         let mut first_position_mismatch = None;
-        let mut max_position_abs_error = 0.0f32;
-        let mut max_position_ulp_distance = 0u32;
+        let mut max_position_abs_error = 0.0f32;        let mut max_position_ulp_distance = 0u32;
         if it == diagnostic_iteration - 1 {
             let mut mismatch_count = 0usize;
             for agent in 0..N {
@@ -897,8 +897,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         for i in 0..N {
             let base = N * 24 + i * 8;
             let gpu_position = [
-                f32::from_le_bytes(bytes[base..base + 4].try_into()?),
-                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
+                f32::from_le_bytes(bytes[base..base + 4].try_into()?),                f32::from_le_bytes(bytes[base + 4..base + 8].try_into()?),
             ];
             let cpu_position = [
                 cpu_pos[i][0] + cpu_corr[i][0] as f32 * INV_SCALE,
@@ -1047,8 +1046,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         contacts: contacts.len(),
         csr_neighbors: neighbors.len(),
         csr_max_degree: max_degree,
-        csr_invalid_indices: invalid,
-        csr_non_monotonic_offsets: nonmono,
+        csr_invalid_indices: invalid,        csr_non_monotonic_offsets: nonmono,
         cpu_i32_overflow_entities: cpu_overflow,
         iterations,
         diagnostic_iteration,
