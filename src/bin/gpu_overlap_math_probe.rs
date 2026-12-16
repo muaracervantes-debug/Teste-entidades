@@ -99,11 +99,11 @@ fn deterministic_sqrt(value: f32) -> f32 {
     estimate
 }
 
-fn quantize_fixed(value: f32) -> i64 {
+fn quantize_fixed_with_epsilon(value: f32, epsilon: f32) -> i64 {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
     let fraction = scaled - lower;
-    let rounded = if (fraction - 0.5).abs() <= 0.002 {
+    let rounded = if (fraction - 0.5).abs() <= epsilon {
         lower
     } else {
         (scaled + 0.5).floor()
@@ -114,6 +114,10 @@ fn quantize_fixed(value: f32) -> i64 {
     } else {
         magnitude
     }
+}
+
+fn quantize_fixed(value: f32) -> i64 {
+    quantize_fixed_with_epsilon(value, 0.002)
 }
 
 fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
@@ -579,6 +583,62 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    // Mede se a janela de empate de 0.002 esta causando os dois casos
+    // restantes: compara a mesma cadeia inverseSqrt em varios epsilons.
+    let epsilon_values = [
+        0.0f32,
+        0.0005,
+        0.001,
+        0.0015,
+        0.001953125,
+        0.002,
+        0.00205,
+        0.0021,
+        0.0022,
+        0.0025,
+        0.003,
+    ];
+    for epsilon in epsilon_values {
+        let mut contact_mismatches = 0usize;
+        let mut cpu_totals = vec![[0i64; 2]; n];
+        let mut gpu_totals = vec![[0i64; 2]; n];
+        for (contact, pair) in pairs.iter().enumerate() {
+            let agent = pair.ij[0] as usize;
+            let base = contact * std::mem::size_of::<Probe>();
+            for axis in 0..2 {
+                let stage = 51 + axis;
+                let gpu_value = f32::from_bits(u32::from_le_bytes(
+                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
+                ));
+                let cpu_q = quantize_fixed_with_epsilon(cpu_values[contact][stage], epsilon);
+                let gpu_q = quantize_fixed_with_epsilon(gpu_value, epsilon);
+                cpu_totals[agent][axis] += cpu_q;
+                gpu_totals[agent][axis] += gpu_q;
+                if cpu_q != gpu_q {
+                    contact_mismatches += 1;
+                }
+            }
+        }
+        let mut entity_mismatches = 0usize;
+        let mut component_mismatches = 0usize;
+        for agent in 0..n {
+            let mut entity_mismatch = false;
+            for axis in 0..2 {
+                if cpu_totals[agent][axis] != gpu_totals[agent][axis] {
+                    entity_mismatch = true;
+                    component_mismatches += 1;
+                }
+            }
+            if entity_mismatch {
+                entity_mismatches += 1;
+            }
+        }
+        println!(
+            "INVERSE_EPSILON_SWEEP epsilon={:.9} divergencias_contato={} entidades_acumulador={} componentes_acumulador={}",
+            epsilon, contact_mismatches, entity_mismatches, component_mismatches
+        );
+    }
+
     let mut baseline_accumulator_mismatch_entities = 0usize;
     let mut inverse_accumulator_mismatch_entities = 0usize;
     let mut baseline_accumulator_component_mismatches = 0usize;
