@@ -148,7 +148,11 @@ fn quantize_fixed_policy(value: f32, policy: &str) -> i64 {
         _ => unreachable!("unknown quantization policy"),
     };
     let magnitude = rounded as i64;
-    if value.is_sign_negative() { -magnitude } else { magnitude }
+    if value.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 fn quantization_details(value: f32) -> (f32, f32, f32, f32, i64) {
@@ -698,11 +702,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
                             quantization_details(gpu_value);
                         println!(
                             "ROUNDING_BOUNDARY policy={} contact={} pair=({}, {}) axis={} CPU_bits=0x{:08x} CPU_scaled={:.9} CPU_lower={:.0} CPU_fraction={:.9} CPU_tie_distance={:.9} CPU_q={} GPU_bits=0x{:08x} GPU_scaled={:.9} GPU_lower={:.0} GPU_fraction={:.9} GPU_tie_distance={:.9} GPU_q={} scaled_delta={:.9}",
-                            policy, contact, pair.ij[0], pair.ij[1],
+                            policy,
+                            contact,
+                            pair.ij[0],
+                            pair.ij[1],
                             if axis == 0 { "x" } else { "y" },
-                            cpu_value.to_bits(), cpu_scaled, cpu_lower, cpu_fraction,
-                            cpu_tie_distance, cpu_q, gpu_value.to_bits(), gpu_scaled,
-                            gpu_lower, gpu_fraction, gpu_tie_distance, gpu_q,
+                            cpu_value.to_bits(),
+                            cpu_scaled,
+                            cpu_lower,
+                            cpu_fraction,
+                            cpu_tie_distance,
+                            cpu_q,
+                            gpu_value.to_bits(),
+                            gpu_scaled,
+                            gpu_lower,
+                            gpu_fraction,
+                            gpu_tie_distance,
+                            gpu_q,
                             gpu_scaled - cpu_scaled
                         );
                     }
