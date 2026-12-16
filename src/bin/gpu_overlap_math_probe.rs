@@ -756,7 +756,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     // Rastreia os dois sentidos do contato apontado pela auditoria.
-    for (i in 0..pairs.len()) {
+    for i in 0..pairs.len() {
         let pair = pairs[i].ij;
         if (pair == [26488, 26758] || pair == [26758, 26488]) {
             let base = i * std::mem::size_of::<Probe>();
