@@ -755,6 +755,30 @@ async fn run() -> Result<(), Box<dyn Error>> {
             ),
         }
     }
+    // Rastreia os dois sentidos do contato apontado pela auditoria.
+    for (i in 0..pairs.len()) {
+        let pair = pairs[i].ij;
+        if (pair == [26488, 26758] || pair == [26758, 26488]) {
+            let base = i * std::mem::size_of::<Probe>();
+            println!("TARGET_CONTACT contact={} pair=({}, {})", i, pair[0], pair[1]);
+            for stage in 0..STAGES.len() {
+                let gpu_bits = u32::from_le_bytes(
+                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
+                );
+                let cpu_bits = cpu_values[i][stage].to_bits();
+                let gpu_value = f32::from_bits(gpu_bits);
+                println!(
+                    "TARGET_STAGE {} CPU={:.10e} CPU_BITS=0x{:08x} GPU={:.10e} GPU_BITS=0x{:08x} ULP={}",
+                    STAGES[stage],
+                    cpu_values[i][stage],
+                    cpu_bits,
+                    gpu_value,
+                    gpu_bits,
+                    ulp_distance(cpu_values[i][stage], gpu_value)
+                );
+            }
+        }
+    }
     drop(bytes);
     readback.unmap();
     Ok(())
