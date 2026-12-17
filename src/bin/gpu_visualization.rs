@@ -19,7 +19,6 @@ const CELL_SIZE: f32 = 0.009;
 const HASH_SIZE: u32 = 131_072;
 const BUCKET_CAPACITY: u32 = 32;
 const MAX_CANDIDATES: u32 = 72;
-const AGENT_RADIUS: f32 = 0.0045;
 const RELAXATION: f32 = 0.8;
 const DT: f32 = 1.0 / 60.0;
 
@@ -421,9 +420,45 @@ impl GpuState {
             ),
         });
 
+        let compute_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu-collision-compute-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0, visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1, visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(16) }, count: None,
+                },
+            ],
+        });
+        let grid_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu-collision-grid-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+            ],
+        });
+        let correction_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gpu-collision-correction-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0, visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None,
+            }],
+        });
+        let compute_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("gpu-collision-pipeline-layout"),
+            bind_group_layouts: &[Some(&compute_bind_group_layout), Some(&grid_bind_group_layout), Some(&correction_bind_group_layout)],
+            immediate_size: 0,
+        });
+
         let movement_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("gpu-collision-movement-pipeline"),
-            layout: None,
+            layout: Some(&compute_pipeline_layout),
             module: &compute_shader,
             entry_point: Some("update_agents"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -464,7 +499,7 @@ impl GpuState {
 
         let movement_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gpu-collision-movement-bind-group"),
-            layout: &movement_pipeline.get_bind_group_layout(0),
+            layout: &compute_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: params_buffer.as_entire_binding() },
@@ -510,7 +545,7 @@ impl GpuState {
 
         let grid_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gpu-collision-grid-bind-group"),
-            layout: &insert_pipeline.get_bind_group_layout(1),
+            layout: &grid_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: bucket_counts_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: bucket_entries_buffer.as_entire_binding() },
@@ -521,7 +556,7 @@ impl GpuState {
         });
         let correction_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gpu-collision-correction-bind-group"),
-            layout: &correction_pipeline.get_bind_group_layout(2),
+            layout: &correction_bind_group_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: corrections_buffer.as_entire_binding() }],
         });
 
