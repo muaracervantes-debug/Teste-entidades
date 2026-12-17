@@ -60,7 +60,8 @@ fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let path = std::env::args().nth(1)
+    let path = std::env::args()
+        .nth(1)
         .unwrap_or_else(|| "gpu-overlap-csr-snapshot.json".to_string());
     let snapshot: Snapshot = serde_json::from_reader(BufReader::new(File::open(path)?))?;
     let n = snapshot.positions.len();
@@ -97,7 +98,16 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
             // Four isolated divisions, using CPU-frozen operands for both devices.
             inputs.push(DivisionInput {
-                values: [ds, initial_estimate, 1.0, initial_estimate, dx, estimate, dy, estimate],
+                values: [
+                    ds,
+                    initial_estimate,
+                    1.0,
+                    initial_estimate,
+                    dx,
+                    estimate,
+                    dy,
+                    estimate,
+                ],
             });
         }
     }
@@ -108,20 +118,25 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await?;
-    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("division-determinism-probe"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: wgpu::MemoryHints::default(),
-        trace: wgpu::Trace::Off,
-        default_queue: wgpu::QueueDescriptor::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-    }).await?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await?;
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("division-determinism-probe"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })
+        .await?;
 
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("division-candidate-comparison"),
-        source: wgpu::ShaderSource::Wgsl(r#"
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
             struct Input { values: array<f32, 8> };
             struct Output { bits: array<u32, 16> };
             @group(0) @binding(0) var<storage, read> inputs: array<Input>;
@@ -158,7 +173,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     outputs[index].bits[k] = bitcast<u32>(result[k]);
                 }
             }
-        "#.into()),
+        "#
+            .into(),
+        ),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("division-candidate-pipeline"),
@@ -198,8 +215,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         label: Some("division-candidate-bind-group"),
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: input_buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: output_buffer.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: input_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output_buffer.as_entire_binding(),
+            },
         ],
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -219,7 +242,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let slice = readback.slice(..);
     let (sender, receiver) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
     device.poll(wgpu::PollType::Wait)?;
     receiver.recv()??;
     let mapped = slice.get_mapped_range();
@@ -258,13 +283,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
     drop(mapped);
     readback.unmap();
 
-    println!("DIVISION_PROBE iteration={} contacts={}", snapshot.iteration, total);
+    println!(
+        "DIVISION_PROBE iteration={} contacts={}",
+        snapshot.iteration, total
+    );
     for op in 0..4 {
         for method in 0..4 {
             println!(
                 "DIVISION_CANDIDATE op={} method={} mismatches={} max_ulp={} over_1_ulp={}",
-                op_names[op], method_names[method], mismatch[op][method],
-                max_ulp[op][method], worse_than_1ulp[op][method]
+                op_names[op],
+                method_names[method],
+                mismatch[op][method],
+                max_ulp[op][method],
+                worse_than_1ulp[op][method]
             );
         }
     }
