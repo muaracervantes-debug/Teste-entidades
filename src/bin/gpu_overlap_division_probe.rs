@@ -27,7 +27,11 @@ struct DivisionOutput {
 
 fn ordered_bits(value: f32) -> u32 {
     let bits = value.to_bits();
-    if bits & 0x8000_0000 != 0 { !bits } else { bits | 0x8000_0000 }
+    if bits & 0x8000_0000 != 0 {
+        !bits
+    } else {
+        bits | 0x8000_0000
+    }
 }
 
 fn ulp(a: f32, b: f32) -> u32 {
@@ -81,7 +85,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let dx = snapshot.positions[i][0] - snapshot.positions[j][0];
             let dy = snapshot.positions[i][1] - snapshot.positions[j][1];
             let ds = dx * dx + dy * dy;
-            if ds >= D * D { continue; }
+            if ds >= D * D {
+                continue;
+            }
 
             let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
             let initial_estimate = estimate;
@@ -170,7 +176,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let output_size = (inputs.len() * std::mem::size_of::<DivisionOutput>()) as u64;
     if output_size > device.limits().max_storage_buffer_binding_size as u64 {
-        return Err(format!("Output buffer de {} bytes excede limite de binding GPU", output_size).into());
+        return Err(format!(
+            "Output buffer de {} bytes excede limite de binding GPU",
+            output_size
+        )
+        .into());
     }
     let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("division-candidate-output"),
@@ -238,7 +248,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                     mismatch[op][method] += 1;
                 }
                 max_ulp[op][method] = max_ulp[op][method].max(distance);
-                if distance > 1 { worse_than_1ulp[op][method] += 1; }
+                if distance > 1 {
+                    worse_than_1ulp[op][method] += 1;
+                }
             }
         }
         total += 1;
