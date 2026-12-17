@@ -467,8 +467,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let bytes_per_probe = std::mem::size_of::<Probe>() as u64;
     let max_contacts_by_binding = limits.max_storage_buffer_binding_size as u64 / bytes_per_probe;
     let max_contacts_by_buffer = limits.max_buffer_size / bytes_per_probe;
-    let max_contacts_by_dispatch =
-        limits.max_compute_workgroups_per_dimension as u64 * WG as u64;
+    let max_contacts_by_dispatch = limits.max_compute_workgroups_per_dimension as u64 * WG as u64;
     let chunk_capacity = max_contacts_by_binding
         .min(max_contacts_by_buffer)
         .min(max_contacts_by_dispatch) as usize;
