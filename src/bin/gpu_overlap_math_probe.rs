@@ -76,6 +76,9 @@ const STAGES: [&str; 69] = [
     "isolated_normal_y_denominator",
     "isolated_normal_y_division",
     "isolated_normal_y_reciprocal_product",
+    "sqrt_only_distance", "sqrt_only_normal_x", "sqrt_only_normal_y", "sqrt_only_penetration", "sqrt_only_correction_x", "sqrt_only_correction_y",
+    "normal_only_distance", "normal_only_normal_x", "normal_only_normal_y", "normal_only_penetration", "normal_only_correction_x", "normal_only_correction_y",
+    "combined_distance", "combined_normal_x", "combined_normal_y", "combined_penetration", "combined_correction_x", "combined_correction_y",
 ];
 
 #[derive(Deserialize)]
@@ -99,7 +102,7 @@ struct Pair {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Probe {
-    bits: [u32; 69],
+    bits: [u32; 87],
 }
 
 fn deterministic_sqrt(value: f32) -> f32 {
@@ -115,6 +118,25 @@ fn deterministic_sqrt(value: f32) -> f32 {
     estimate
 }
 
+fn refined_division(a: f32, b: f32) -> f32 {
+    let mut quotient = a / b;
+    for _ in 0..2 {
+        let residual = a - quotient * b;
+        quotient += residual / b;
+    }
+    quotient
+}
+fn candidate_metrics(dx: f32, dy: f32, ds: f32, refine_sqrt: bool, refine_normal: bool) -> [f32; 6] {
+    let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..5 {
+        let quotient = if refine_sqrt { refined_division(ds, estimate) } else { ds / estimate };
+        estimate = (estimate + quotient) * 0.5;
+    }
+    let nx = if refine_normal { refined_division(dx, estimate) } else { dx / estimate };
+    let ny = if refine_normal { refined_division(dy, estimate) } else { dy / estimate };
+    let penetration = D - estimate;
+    [estimate, nx, ny, penetration, nx * penetration * 0.5 * 0.8, ny * penetration * 0.5 * 0.8]
+}
 fn quantize_fixed_with_epsilon(value: f32, epsilon: f32) -> i64 {
     let scaled = (value * SCALE).abs();
     let lower = scaled.floor();
@@ -242,7 +264,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let cpu_values: Vec<[f32; 69]> = pairs
+    let cpu_values: Vec<[f32; 87]> = pairs
         .iter()
         .map(|pair| {
             let i = pair.ij[0] as usize;
@@ -295,6 +317,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
             let ny_pen = normal[1] * penetration;
             let cx = nx_pen * 0.5 * 0.8;
             let cy = ny_pen * 0.5 * 0.8;
+            let sqrt_only = candidate_metrics(dx, dy, ds, true, false);
+            let normal_only = candidate_metrics(dx, dy, ds, false, true);
+            let combined = candidate_metrics(dx, dy, ds, true, true);
             [
                 dx,
                 dy,
@@ -365,6 +390,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 distance,
                 dy / distance,
                 dy * (1.0 / distance),
+                sqrt_only[0], sqrt_only[1], sqrt_only[2], sqrt_only[3], sqrt_only[4], sqrt_only[5],
+                normal_only[0], normal_only[1], normal_only[2], normal_only[3], normal_only[4], normal_only[5],
+                combined[0], combined[1], combined[2], combined[3], combined[4], combined[5],
             ]
         })
         .collect();
@@ -396,13 +424,34 @@ async fn run() -> Result<(), Box<dyn Error>> {
         source: wgpu::ShaderSource::Wgsl(
             r#"
             struct Pair { ij: vec2<u32> };
-            struct Probe { bits: array<u32, 69> };
+            struct Probe { bits: array<u32, 87> };
             struct DivisionInputs { values: array<f32, 8> };
             @group(0) @binding(0) var<storage, read> positions: array<vec2<f32>>;
             @group(0) @binding(1) var<storage, read> pairs: array<Pair>;
             @group(0) @binding(2) var<storage, read_write> output: array<Probe>;
             @group(0) @binding(3) var<storage, read> division_inputs: array<DivisionInputs>;
             const D: f32 = 0.009;
+            fn refined_division(a: f32, b: f32) -> f32 {
+                var q = a / b;
+                for (var k = 0u; k < 2u; k = k + 1u) {
+                    let residual = a - q * b;
+                    q = q + residual / b;
+                }
+                return q;
+            }
+            fn candidate_metrics(dx: f32, dy: f32, ds: f32, refine_sqrt: bool, refine_normal: bool) -> array<f32, 6> {
+                var estimate = bitcast<f32>((bitcast<u32>(ds) >> 1u) + 0x1fc00000u);
+                for (var k = 0u; k < 5u; k = k + 1u) {
+                    var quotient = ds / estimate;
+                    if (refine_sqrt) { quotient = refined_division(ds, estimate); }
+                    estimate = (estimate + quotient) * 0.5;
+                }
+                var nx = dx / estimate;
+                var ny = dy / estimate;
+                if (refine_normal) { nx = refined_division(dx, estimate); ny = refined_division(dy, estimate); }
+                let penetration = D - estimate;
+                return array<f32, 6>(estimate, nx, ny, penetration, nx * penetration * 0.5 * 0.8, ny * penetration * 0.5 * 0.8);
+            }
             @compute @workgroup_size(256)
             fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let c = gid.x;
@@ -460,7 +509,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ny_pen = n.y * penetration;
                 let cx = nx_pen * 0.5 * 0.8;
                 let cy = ny_pen * 0.5 * 0.8;
-                var v: array<f32, 69>;
+                let sqrt_only = candidate_metrics(d.x, d.y, ds, true, false);
+                let normal_only = candidate_metrics(d.x, d.y, ds, false, true);
+                let combined = candidate_metrics(d.x, d.y, ds, true, true);
+                var v: array<f32, 87>;
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
@@ -493,7 +545,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[65] = inputs[6]; v[66] = inputs[7];
                 v[67] = inputs[6] / inputs[7];
                 v[68] = inputs[6] * (1.0 / inputs[7]);
-                for (var k = 0u; k < 69u; k = k + 1u) {
+                for (var k = 0u; k < 6u; k = k + 1u) {
+                    v[69u + k] = sqrt_only[k];
+                    v[75u + k] = normal_only[k];
+                    v[81u + k] = combined[k];
+                }
+                for (var k = 0u; k < 87u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
             }
@@ -619,11 +676,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let mut mismatch_counts = [0usize; 69];
-    let mut max_ulp_distances = [0u32; 69];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 69] = [None; 69];
+    let mut mismatch_counts = [0usize; 87];
+    let mut max_ulp_distances = [0u32; 87];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 87] = [None; 87];
     for (contact, values) in cpu_values.iter().enumerate() {
-        for stage in 0..69 {
+        for stage in 0..87 {
             let gpu_bits = gpu_values[contact].bits[stage];
             let cpu_bits = values[stage].to_bits();
             let gpu_value = f32::from_bits(gpu_bits);
