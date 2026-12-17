@@ -76,9 +76,24 @@ const STAGES: [&str; 87] = [
     "isolated_normal_y_denominator",
     "isolated_normal_y_division",
     "isolated_normal_y_reciprocal_product",
-    "sqrt_only_distance", "sqrt_only_normal_x", "sqrt_only_normal_y", "sqrt_only_penetration", "sqrt_only_correction_x", "sqrt_only_correction_y",
-    "normal_only_distance", "normal_only_normal_x", "normal_only_normal_y", "normal_only_penetration", "normal_only_correction_x", "normal_only_correction_y",
-    "combined_distance", "combined_normal_x", "combined_normal_y", "combined_penetration", "combined_correction_x", "combined_correction_y",
+    "sqrt_only_distance",
+    "sqrt_only_normal_x",
+    "sqrt_only_normal_y",
+    "sqrt_only_penetration",
+    "sqrt_only_correction_x",
+    "sqrt_only_correction_y",
+    "normal_only_distance",
+    "normal_only_normal_x",
+    "normal_only_normal_y",
+    "normal_only_penetration",
+    "normal_only_correction_x",
+    "normal_only_correction_y",
+    "combined_distance",
+    "combined_normal_x",
+    "combined_normal_y",
+    "combined_penetration",
+    "combined_correction_x",
+    "combined_correction_y",
 ];
 
 #[derive(Deserialize)]
@@ -126,16 +141,41 @@ fn refined_division(a: f32, b: f32) -> f32 {
     }
     quotient
 }
-fn candidate_metrics(dx: f32, dy: f32, ds: f32, refine_sqrt: bool, refine_normal: bool) -> [f32; 6] {
+fn candidate_metrics(
+    dx: f32,
+    dy: f32,
+    ds: f32,
+    refine_sqrt: bool,
+    refine_normal: bool,
+) -> [f32; 6] {
     let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
     for _ in 0..5 {
-        let quotient = if refine_sqrt { refined_division(ds, estimate) } else { ds / estimate };
+        let quotient = if refine_sqrt {
+            refined_division(ds, estimate)
+        } else {
+            ds / estimate
+        };
         estimate = (estimate + quotient) * 0.5;
     }
-    let nx = if refine_normal { refined_division(dx, estimate) } else { dx / estimate };
-    let ny = if refine_normal { refined_division(dy, estimate) } else { dy / estimate };
+    let nx = if refine_normal {
+        refined_division(dx, estimate)
+    } else {
+        dx / estimate
+    };
+    let ny = if refine_normal {
+        refined_division(dy, estimate)
+    } else {
+        dy / estimate
+    };
     let penetration = D - estimate;
-    [estimate, nx, ny, penetration, nx * penetration * 0.5 * 0.8, ny * penetration * 0.5 * 0.8]
+    [
+        estimate,
+        nx,
+        ny,
+        penetration,
+        nx * penetration * 0.5 * 0.8,
+        ny * penetration * 0.5 * 0.8,
+    ]
 }
 fn quantize_fixed_with_epsilon(value: f32, epsilon: f32) -> i64 {
     let scaled = (value * SCALE).abs();
@@ -390,9 +430,24 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 distance,
                 dy / distance,
                 dy * (1.0 / distance),
-                sqrt_only[0], sqrt_only[1], sqrt_only[2], sqrt_only[3], sqrt_only[4], sqrt_only[5],
-                normal_only[0], normal_only[1], normal_only[2], normal_only[3], normal_only[4], normal_only[5],
-                combined[0], combined[1], combined[2], combined[3], combined[4], combined[5],
+                sqrt_only[0],
+                sqrt_only[1],
+                sqrt_only[2],
+                sqrt_only[3],
+                sqrt_only[4],
+                sqrt_only[5],
+                normal_only[0],
+                normal_only[1],
+                normal_only[2],
+                normal_only[3],
+                normal_only[4],
+                normal_only[5],
+                combined[0],
+                combined[1],
+                combined[2],
+                combined[3],
+                combined[4],
+                combined[5],
             ]
         })
         .collect();
