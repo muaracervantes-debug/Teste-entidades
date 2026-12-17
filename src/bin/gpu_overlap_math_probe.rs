@@ -370,9 +370,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .collect();
 
     // Entradas CPU congeladas: a GPU calcula / e *(1/b) sobre exatamente os mesmos bits.
-    let division_inputs: Vec<[f32; 8]> = cpu_values.iter().map(|v| [
-        v[4], v[16], 1.0, v[16], v[0], v[15], v[1], v[15],
-    ]).collect();
+    let division_inputs: Vec<[f32; 8]> = cpu_values
+        .iter()
+        .map(|v| [v[4], v[16], 1.0, v[16], v[0], v[15], v[1], v[15]])
+        .collect();
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance
@@ -540,7 +541,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let chunk_start = chunk_index * chunk_capacity;
         let division_input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("cpu-frozen-division-operands-chunk"),
-            contents: bytemuck::cast_slice(&division_inputs[chunk_start..chunk_start + pair_chunk.len()]),
+            contents: bytemuck::cast_slice(
+                &division_inputs[chunk_start..chunk_start + pair_chunk.len()],
+            ),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -685,7 +688,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 ulp_distance(cpu_recip, gpu_recip)
             );
         } else {
-            println!("DIVISION_ISOLATION operation={} identical_results=true", name);
+            println!(
+                "DIVISION_ISOLATION operation={} identical_results=true",
+                name
+            );
         }
     }
 
