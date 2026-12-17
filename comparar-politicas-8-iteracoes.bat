@@ -25,6 +25,7 @@ if not exist "%EXE%" (
 echo.
 echo ==========================================
 echo Comparando as politicas nas 8 iteracoes
+echo Os logs completos serao salvos em arquivos .log
 echo ==========================================
 
 for /L %%I in (1,1,8) do call :run_iteration %%I
@@ -32,6 +33,7 @@ for /L %%I in (1,1,8) do call :run_iteration %%I
 echo.
 echo ==========================================
 echo Teste concluido.
+echo Logs: gpu-overlap-math-probe-iteration-1.log ate -8.log
 echo ==========================================
 pause
 exit /b 0
@@ -43,6 +45,7 @@ if "%I%"=="4" (
 ) else (
     set "FILE=gpu-overlap-csr-snapshot-iteration-%I%.json"
 )
+set "LOG=gpu-overlap-math-probe-iteration-%I%.log"
 
 echo.
 echo ===== ITERACAO %I% =====
@@ -51,5 +54,15 @@ if not exist "%FILE%" (
     exit /b 0
 )
 
-"%EXE%" "%FILE%" 2>&1 | findstr /C:"Snapshot:" /C:"ROUNDING_POLICY"
+"%EXE%" "%FILE%" > "%LOG%" 2>&1
+set "PROBE_EXIT=%ERRORLEVEL%"
+
+findstr /C:"Snapshot:" /C:"ROUNDING_POLICY" "%LOG%"
+if errorlevel 1 (
+    echo Nao foram encontradas linhas de resumo. Saida completa:
+    type "%LOG%"
+)
+if not "%PROBE_EXIT%"=="0" (
+    echo ERRO: o probe terminou com codigo %PROBE_EXIT%. Consulte %LOG%.
+)
 exit /b 0
