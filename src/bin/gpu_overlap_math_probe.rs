@@ -6,7 +6,7 @@ const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const INV_SCALE: f32 = 0.000001;
 const WG: u32 = 256;
-const STAGES: [&str; 53] = [
+const STAGES: [&str; 69] = [
     "dx",
     "dy",
     "dx_squared",
@@ -60,6 +60,22 @@ const STAGES: [&str; 53] = [
     "inverse_sqrt_normal_y_times_penetration",
     "inverse_sqrt_correction_x",
     "inverse_sqrt_correction_y",
+    "isolated_sqrt_quotient_numerator",
+    "isolated_sqrt_quotient_denominator",
+    "isolated_sqrt_quotient_division",
+    "isolated_sqrt_quotient_reciprocal_product",
+    "isolated_sqrt_reciprocal_numerator",
+    "isolated_sqrt_reciprocal_denominator",
+    "isolated_sqrt_reciprocal_division",
+    "isolated_sqrt_reciprocal_reciprocal_product",
+    "isolated_normal_x_numerator",
+    "isolated_normal_x_denominator",
+    "isolated_normal_x_division",
+    "isolated_normal_x_reciprocal_product",
+    "isolated_normal_y_numerator",
+    "isolated_normal_y_denominator",
+    "isolated_normal_y_division",
+    "isolated_normal_y_reciprocal_product",
 ];
 
 #[derive(Deserialize)]
@@ -83,7 +99,7 @@ struct Pair {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Probe {
-    bits: [u32; 53],
+    bits: [u32; 69],
 }
 
 fn deterministic_sqrt(value: f32) -> f32 {
@@ -226,7 +242,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let cpu_values: Vec<[f32; 53]> = pairs
+    let cpu_values: Vec<[f32; 69]> = pairs
         .iter()
         .map(|pair| {
             let i = pair.ij[0] as usize;
@@ -333,9 +349,30 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 inverse_sqrt_normal_y_times_penetration,
                 inverse_sqrt_correction_x,
                 inverse_sqrt_correction_y,
+                ds,
+                sqrt_trace[0],
+                ds / sqrt_trace[0],
+                ds * (1.0 / sqrt_trace[0]),
+                1.0,
+                sqrt_trace[0],
+                1.0 / sqrt_trace[0],
+                1.0 * (1.0 / sqrt_trace[0]),
+                dx,
+                distance,
+                dx / distance,
+                dx * (1.0 / distance),
+                dy,
+                distance,
+                dy / distance,
+                dy * (1.0 / distance),
             ]
         })
         .collect();
+
+    // Entradas CPU congeladas: a GPU calcula / e *(1/b) sobre exatamente os mesmos bits.
+    let division_inputs: Vec<[f32; 8]> = cpu_values.iter().map(|v| [
+        v[4], v[16], 1.0, v[16], v[0], v[15], v[1], v[15],
+    ]).collect();
 
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance
@@ -358,10 +395,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         source: wgpu::ShaderSource::Wgsl(
             r#"
             struct Pair { ij: vec2<u32> };
-            struct Probe { bits: array<u32, 53> };
+            struct Probe { bits: array<u32, 69> };
+            struct DivisionInputs { values: array<f32, 8> };
             @group(0) @binding(0) var<storage, read> positions: array<vec2<f32>>;
             @group(0) @binding(1) var<storage, read> pairs: array<Pair>;
             @group(0) @binding(2) var<storage, read_write> output: array<Probe>;
+            @group(0) @binding(3) var<storage, read> division_inputs: array<DivisionInputs>;
             const D: f32 = 0.009;
             @compute @workgroup_size(256)
             fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -420,7 +459,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 let ny_pen = n.y * penetration;
                 let cx = nx_pen * 0.5 * 0.8;
                 let cy = ny_pen * 0.5 * 0.8;
-                var v: array<f32, 53>;
+                var v: array<f32, 69>;
                 v[0] = d.x; v[1] = d.y; v[2] = dx2; v[3] = dy2;
                 v[4] = ds; v[5] = native_distance; v[6] = n.x; v[7] = n.y;
                 v[8] = penetration; v[9] = nx_pen; v[10] = ny_pen;
@@ -440,7 +479,20 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 v[50] = inverse_sqrt_normal_y_times_penetration;
                 v[51] = inverse_sqrt_correction_x;
                 v[52] = inverse_sqrt_correction_y;
-                for (var k = 0u; k < 53u; k = k + 1u) {
+                let inputs = division_inputs[c].values;
+                v[53] = inputs[0]; v[54] = inputs[1];
+                v[55] = inputs[0] / inputs[1];
+                v[56] = inputs[0] * (1.0 / inputs[1]);
+                v[57] = inputs[2]; v[58] = inputs[3];
+                v[59] = inputs[2] / inputs[3];
+                v[60] = inputs[2] * (1.0 / inputs[3]);
+                v[61] = inputs[4]; v[62] = inputs[5];
+                v[63] = inputs[4] / inputs[5];
+                v[64] = inputs[4] * (1.0 / inputs[5]);
+                v[65] = inputs[6]; v[66] = inputs[7];
+                v[67] = inputs[6] / inputs[7];
+                v[68] = inputs[6] * (1.0 / inputs[7]);
+                for (var k = 0u; k < 69u; k = k + 1u) {
                     output[c].bits[k] = bitcast<u32>(v[k]);
                 }
             }
@@ -485,6 +537,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             usage: wgpu::BufferUsages::STORAGE,
         });
         let output_size = pair_chunk.len() as u64 * bytes_per_probe;
+        let chunk_start = chunk_index * chunk_capacity;
+        let division_input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cpu-frozen-division-operands-chunk"),
+            contents: bytemuck::cast_slice(&division_inputs[chunk_start..chunk_start + pair_chunk.len()]),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu-intermediate-bit-patterns-chunk"),
             size: output_size,
@@ -512,6 +570,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: output_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: division_input_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -554,11 +616,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let mut mismatch_counts = [0usize; 53];
-    let mut max_ulp_distances = [0u32; 53];
-    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 53] = [None; 53];
+    let mut mismatch_counts = [0usize; 69];
+    let mut max_ulp_distances = [0u32; 69];
+    let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 69] = [None; 69];
     for (contact, values) in cpu_values.iter().enumerate() {
-        for stage in 0..53 {
+        for stage in 0..69 {
             let gpu_bits = gpu_values[contact].bits[stage];
             let cpu_bits = values[stage].to_bits();
             let gpu_value = f32::from_bits(gpu_bits);
