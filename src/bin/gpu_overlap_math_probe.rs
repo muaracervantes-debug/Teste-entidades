@@ -594,8 +594,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let context_start = stage.saturating_sub(5);
         for context_stage in context_start..stage {
             let context_cpu = cpu_values[contact][context_stage];
-            let context_gpu =
-                f32::from_bits(gpu_values[contact].bits[context_stage]);
+            let context_gpu = f32::from_bits(gpu_values[contact].bits[context_stage]);
             println!(
                 "FIRST_DIVERGENCE_INPUT stage={} CPU={:.10e} CPU_BITS=0x{:08x} GPU={:.10e} GPU_BITS=0x{:08x} equal={}",
                 STAGES[context_stage],
