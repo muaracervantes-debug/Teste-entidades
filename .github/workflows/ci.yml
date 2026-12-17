@@ -32,6 +32,7 @@ jobs:
       - name: Run tests (headless)
         run: cargo test --all-targets
 
+      # Includes the isolated CPU/GPU division experiment.
       - name: Check desktop feature
         run: cargo check --features desktop --bin gpu-probe --bin gpu-movement --bin gpu-visualization --bin gpu-broadphase --bin gpu-narrow-phase --bin gpu-overlap-resolution --bin gpu-overlap-csr-audit --bin gpu-overlap-math-probe --bin gpu-overlap-division-probe
 
