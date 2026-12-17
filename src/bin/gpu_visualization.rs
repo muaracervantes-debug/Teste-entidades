@@ -21,6 +21,7 @@ const BUCKET_CAPACITY: u32 = 32;
 const MAX_CANDIDATES: u32 = 72;
 const RELAXATION: f32 = 0.8;
 const DT: f32 = 1.0 / 60.0;
+const MAX_SIMULATION_STEPS_PER_FRAME: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -190,6 +191,9 @@ impl ApplicationHandler for App {
                         0
                     } else {
                         self.simulation_accumulator += frame_delta;
+                        let max_backlog =
+                            f64::from(DT) * f64::from(MAX_SIMULATION_STEPS_PER_FRAME);
+                        self.simulation_accumulator = self.simulation_accumulator.min(max_backlog);
                         (self.simulation_accumulator / f64::from(DT)).floor() as u32
                     };
 
