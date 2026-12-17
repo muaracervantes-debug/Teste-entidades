@@ -14,10 +14,18 @@ if errorlevel 1 (
 )
 
 set "EXE=%~dp0target\release\gpu-overlap-math-probe.exe"
+set "DIVISION_EXE=%~dp0target\release\gpu-overlap-division-probe.exe"
 if not exist "%EXE%" (
     echo.
     echo ERRO: executavel nao encontrado:
     echo "%EXE%"
+    pause
+    exit /b 1
+)
+if not exist "%DIVISION_EXE%" (
+    echo.
+    echo ERRO: executavel de divisao nao encontrado:
+    echo "%DIVISION_EXE%"
     pause
     exit /b 1
 )
