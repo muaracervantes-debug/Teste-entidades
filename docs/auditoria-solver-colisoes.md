@@ -498,3 +498,46 @@ Não é um erro numérico, mas recomenda-se considerar um nome/contador mais ger
 A inspeção estática já identificou fragilidades concretas de contrato de API e robustez, além das hipóteses numéricas anteriores. Ainda não foi executada uma bateria independente de testes matemáticos nesta etapa; portanto, nenhuma destas observações deve ser confundida com prova de que o solver falha nos cenários normais do benchmark.
 
 **Prioridade técnica imediata:** construir o pequeno oráculo independente e testes analíticos para dois corpos; em paralelo, testar a ordem e convergência dos solvers em três ou mais corpos. Isso fornece uma base objetiva antes de mexer no algoritmo GPU.
+
+
+## 16. Demonstração numérica concreta da divergência detector f32 / solver f64
+
+Foi feita uma busca numérica sobre valores representáveis em `f32`, avaliando o mesmo par com:
+1. a sequência de operações do detector (`f32`);
+2. os valores `f32` convertidos para `f64`, como faz o solver posicional.
+
+Foram encontrados exemplos nas duas direções. Os números abaixo são os valores efetivamente representáveis em `f32`, exibidos com casas suficientes.
+
+### 16.1 Detector omite uma penetração que o solver reconheceria
+
+Entradas:
+- `radius_a = 0.005878953728824854`
+- `radius_b = 1.244760274887085`
+- `dx = 1.2430145740509033`
+- `dy = -0.13788843154907227`
+
+Resultado:
+- Detector `f32`: `distance_squared == radius_sum_squared` após arredondamento, portanto não retorna contato (predicado estrito `<`).
+- Solver `f64`: distância aproximada `1.2506392169039047`; soma dos raios `1.2506392286159098`; penetração aproximada `1.1712e-8`.
+
+**Efeito:** o detector não entrega ao solver um par que o cálculo em `f64` classificaria como ligeiramente penetrante.
+
+### 16.2 Detector inclui um contato que o solver descartaria
+
+Entradas:
+- `radius_a = 0.010549654`
+- `radius_b = 0.057591625`
+- `dx = -0.0018130922`
+- `dy = -0.06811716`
+
+Resultado:
+- Detector `f32`: `distance_squared < radius_sum_squared`, portanto retorna contato.
+- Solver `f64`: distância ao quadrado aproximada `0.004643234329800495`; soma dos raios ao quadrado aproximada `0.004643233877971061`; portanto não há penetração segundo a comparação do solver.
+
+**Efeito:** o solver recebe o par, mas sua rotina posicional retorna sem aplicar correção.
+
+### 16.3 Interpretação
+
+A inconsistência não é apenas teórica: há entradas válidas em que as duas etapas classificam o mesmo par de formas opostas. As penetrações/separações desses exemplos são extremamente pequenas, então isso não demonstra impacto significativo na qualidade global da simulação. Demonstra, porém, que o contrato entre detector e solver não é matematicamente consistente na fronteira.
+
+**Teste de regressão recomendado:** incorporar os dois casos como testes explícitos e, em seguida, decidir uma única regra de classificação para todo o pipeline. A escolha pode ser cálculo comum em `f32`, comum em `f64`, ou um predicado definido com tolerância; deve ser uma decisão explícita e testada, não uma alteração feita apenas para aproximar CPU e GPU.
