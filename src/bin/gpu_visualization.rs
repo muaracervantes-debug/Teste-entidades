@@ -15,6 +15,12 @@ use winit::{
 
 const DEFAULT_POPULATION: usize = 100_000;
 const WORKGROUP_SIZE: u32 = 256;
+const CELL_SIZE: f32 = 0.009;
+const HASH_SIZE: u32 = 131_072;
+const BUCKET_CAPACITY: u32 = 32;
+const MAX_CANDIDATES: u32 = 72;
+const AGENT_RADIUS: f32 = 0.0045;
+const RELAXATION: f32 = 0.8;
 const DT: f32 = 1.0 / 60.0;
 
 #[repr(C)]
@@ -50,10 +56,22 @@ struct GpuState {
     config: wgpu::SurfaceConfiguration,
     _agent_buffer: wgpu::Buffer,
     _params_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
     render_bind_group: wgpu::BindGroup,
-    compute_pipeline: wgpu::ComputePipeline,
     render_pipeline: wgpu::RenderPipeline,
+    movement_pipeline: wgpu::ComputePipeline,
+    insert_pipeline: wgpu::ComputePipeline,
+    candidates_pipeline: wgpu::ComputePipeline,
+    correction_pipeline: wgpu::ComputePipeline,
+    apply_pipeline: wgpu::ComputePipeline,
+    movement_bind_group: wgpu::BindGroup,
+    grid_bind_group: wgpu::BindGroup,
+    correction_bind_group: wgpu::BindGroup,
+    bucket_counts_buffer: wgpu::Buffer,
+    bucket_entries_buffer: wgpu::Buffer,
+    candidate_counts_buffer: wgpu::Buffer,
+    candidates_buffer: wgpu::Buffer,
+    overflow_buffer: wgpu::Buffer,
+    corrections_buffer: wgpu::Buffer,
     population: u32,
 }
 
@@ -272,24 +290,41 @@ impl GpuState {
         queue.write_buffer(&params_buffer, 0, &params_bytes());
 
         let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpu-2-movement-compute"),
+            label: Some("gpu-collision-simulation-shader"),
             source: wgpu::ShaderSource::Wgsl(
                 r#"
-                    struct Agent {
-                        position: vec2<f32>,
-                        velocity: vec2<f32>,
-                    };
-                    @group(0) @binding(0)
-                    var<storage, read_write> agents: array<Agent>;
-                    @group(0) @binding(1)
-                    var<uniform> params: vec4<f32>;
+                    struct Agent { position: vec2<f32>, velocity: vec2<f32> };
+                    @group(0) @binding(0) var<storage, read_write> agents: array<Agent>;
+                    @group(0) @binding(1) var<uniform> params: vec4<f32>;
+
+                    @group(1) @binding(0) var<storage, read_write> bucket_counts: array<atomic<u32>>;
+                    @group(1) @binding(1) var<storage, read_write> bucket_entries: array<vec4<u32>>;
+                    @group(1) @binding(2) var<storage, read_write> candidate_counts: array<u32>;
+                    @group(1) @binding(3) var<storage, read_write> candidates: array<u32>;
+                    @group(1) @binding(4) var<storage, read_write> overflow: array<atomic<u32>>;
+                    @group(2) @binding(0) var<storage, read_write> corrections: array<vec2<f32>>;
+
+                    const CELL_SIZE: f32 = 0.009;
+                    const HASH_SIZE: u32 = 131072u;
+                    const BUCKET_CAPACITY: u32 = 32u;
+                    const MAX_CANDIDATES: u32 = 72u;
+                    const DIAMETER: f32 = 0.009;
+                    const DIAMETER_SQUARED: f32 = DIAMETER * DIAMETER;
+                    const RELAXATION: f32 = 0.8;
+
+                    fn cell_of(position: vec2<f32>) -> vec2<i32> {
+                        return vec2<i32>(floor(position / CELL_SIZE));
+                    }
+                    fn hash_cell(cell: vec2<i32>) -> u32 {
+                        let x = bitcast<u32>(cell.x) * 73856093u;
+                        let y = bitcast<u32>(cell.y) * 19349663u;
+                        return (x ^ y) & (HASH_SIZE - 1u);
+                    }
 
                     @compute @workgroup_size(256)
                     fn update_agents(@builtin(global_invocation_id) id: vec3<u32>) {
                         let index = id.x;
-                        if (index >= arrayLength(&agents)) {
-                            return;
-                        }
+                        if (index >= arrayLength(&agents)) { return; }
                         var agent = agents[index];
                         agent.position = agent.position + agent.velocity * params.x;
                         let bound = params.y;
@@ -299,63 +334,195 @@ impl GpuState {
                         if (agent.position.y < -bound) { agent.position.y = bound; }
                         agents[index] = agent;
                     }
-                "#
-                .into(),
+
+                    @compute @workgroup_size(256)
+                    fn insert_agents(@builtin(global_invocation_id) id: vec3<u32>) {
+                        let index = id.x;
+                        if (index >= arrayLength(&agents)) { return; }
+                        let cell = cell_of(agents[index].position);
+                        let bucket = hash_cell(cell);
+                        let slot = atomicAdd(&bucket_counts[bucket], 1u);
+                        if (slot >= BUCKET_CAPACITY) {
+                            atomicAdd(&overflow[0], 1u);
+                            return;
+                        }
+                        bucket_entries[bucket * BUCKET_CAPACITY + slot] =
+                            vec4<u32>(index, bitcast<u32>(cell.x), bitcast<u32>(cell.y), 0u);
+                    }
+
+                    @compute @workgroup_size(256)
+                    fn find_candidates(@builtin(global_invocation_id) id: vec3<u32>) {
+                        let index = id.x;
+                        if (index >= arrayLength(&agents)) { return; }
+                        let base_cell = cell_of(agents[index].position);
+                        var found = 0u;
+                        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+                            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+                                let target_cell = base_cell + vec2<i32>(dx, dy);
+                                let bucket = hash_cell(target_cell);
+                                let count = min(atomicLoad(&bucket_counts[bucket]), BUCKET_CAPACITY);
+                                for (var slot = 0u; slot < count; slot = slot + 1u) {
+                                    let entry = bucket_entries[bucket * BUCKET_CAPACITY + slot];
+                                    let entry_cell = vec2<i32>(bitcast<i32>(entry.y), bitcast<i32>(entry.z));
+                                    let other = entry.x;
+                                    if (all(entry_cell == target_cell) && other != index) {
+                                        let delta = agents[index].position - agents[other].position;
+                                        if (dot(delta, delta) < DIAMETER_SQUARED) {
+                                            if (found < MAX_CANDIDATES) {
+                                                candidates[index * MAX_CANDIDATES + found] = other;
+                                            } else {
+                                                atomicAdd(&overflow[1], 1u);
+                                            }
+                                            found = found + 1u;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        candidate_counts[index] = min(found, MAX_CANDIDATES);
+                    }
+
+                    @compute @workgroup_size(256)
+                    fn calculate_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
+                        let index = id.x;
+                        if (index >= arrayLength(&agents)) { return; }
+                        var total = vec2<f32>(0.0, 0.0);
+                        let count = candidate_counts[index];
+                        for (var slot = 0u; slot < count; slot = slot + 1u) {
+                            let other = candidates[index * MAX_CANDIDATES + slot];
+                            let delta = agents[index].position - agents[other].position;
+                            let distance_squared = dot(delta, delta);
+                            if (distance_squared >= DIAMETER_SQUARED) { continue; }
+                            let distance = sqrt(distance_squared);
+                            var normal: vec2<f32>;
+                            if (distance_squared > 1.0e-12) {
+                                normal = delta / distance;
+                            } else {
+                                let direction = select(-1.0, 1.0, index < other);
+                                if (((index + other) & 1u) == 0u) {
+                                    normal = vec2<f32>(direction, 0.0);
+                                } else {
+                                    normal = vec2<f32>(0.0, direction);
+                                }
+                            }
+                            let penetration = DIAMETER - distance;
+                            total = total + normal * penetration * 0.5 * RELAXATION;
+                        }
+                        corrections[index] = total;
+                    }
+
+                    @compute @workgroup_size(256)
+                    fn apply_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
+                        let index = id.x;
+                        if (index >= arrayLength(&agents)) { return; }
+                        agents[index].position = agents[index].position + corrections[index];
+                    }
+                "#.into(),
             ),
         });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu-2-agent-bind-group-layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(16),
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("gpu-2-pipeline-layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
-            immediate_size: 0,
-        });
-        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("gpu-2-compute-pipeline"),
-            layout: Some(&pipeline_layout),
+        let movement_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu-collision-movement-pipeline"),
+            layout: None,
             module: &compute_shader,
             entry_point: Some("update_agents"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        let insert_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu-spatial-hash-insert-pipeline"),
+            layout: None,
+            module: &compute_shader,
+            entry_point: Some("insert_agents"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let candidates_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu-spatial-hash-candidates-pipeline"),
+            layout: None,
+            module: &compute_shader,
+            entry_point: Some("find_candidates"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let correction_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu-collision-correction-pipeline"),
+            layout: None,
+            module: &compute_shader,
+            entry_point: Some("calculate_corrections"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let apply_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("gpu-collision-apply-pipeline"),
+            layout: None,
+            module: &compute_shader,
+            entry_point: Some("apply_corrections"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gpu-2-agent-bind-group"),
-            layout: &bind_group_layout,
+        let movement_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-collision-movement-bind-group"),
+            layout: &movement_pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: agent_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: params_buffer.as_entire_binding(),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: agent_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: params_buffer.as_entire_binding() },
             ],
+        });
+
+        let bucket_counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-bucket-counts"),
+            size: u64::from(HASH_SIZE) * 4,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bucket_entries_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-bucket-entries"),
+            size: u64::from(HASH_SIZE) * u64::from(BUCKET_CAPACITY) * 16,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let candidate_counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-candidate-counts"),
+            size: u64::from(population as u32) * 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let candidates_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-candidates"),
+            size: u64::from(population as u32) * u64::from(MAX_CANDIDATES) * 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let overflow_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-overflow"),
+            size: 8,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let corrections_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-collision-corrections"),
+            size: u64::from(population as u32) * 8,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+
+        let grid_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-collision-grid-bind-group"),
+            layout: &insert_pipeline.get_bind_group_layout(1),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: bucket_counts_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: bucket_entries_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: candidate_counts_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: candidates_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: overflow_buffer.as_entire_binding() },
+            ],
+        });
+        let correction_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gpu-collision-correction-bind-group"),
+            layout: &correction_pipeline.get_bind_group_layout(2),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: corrections_buffer.as_entire_binding() }],
         });
 
         let render_bind_group_layout =
@@ -488,10 +655,22 @@ impl GpuState {
             config,
             _agent_buffer: agent_buffer,
             _params_buffer: params_buffer,
-            bind_group,
             render_bind_group,
-            compute_pipeline,
             render_pipeline,
+            movement_pipeline,
+            insert_pipeline,
+            candidates_pipeline,
+            correction_pipeline,
+            apply_pipeline,
+            movement_bind_group,
+            grid_bind_group,
+            correction_bind_group,
+            bucket_counts_buffer,
+            bucket_entries_buffer,
+            candidate_counts_buffer,
+            candidates_buffer,
+            overflow_buffer,
+            corrections_buffer,
             population: population as u32,
         })
     }
@@ -533,14 +712,52 @@ impl GpuState {
                 label: Some("gpu-2-frame-encoder"),
             });
 
-        if simulation_steps > 0 {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("gpu-2-fixed-timestep-movement-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.compute_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            for _ in 0..simulation_steps {
+        for _ in 0..simulation_steps {
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gpu-collision-movement-pass"), timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.movement_pipeline);
+                pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            encoder.clear_buffer(&self.bucket_counts_buffer, 0, None);
+            encoder.clear_buffer(&self.overflow_buffer, 0, None);
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gpu-collision-grid-insert-pass"), timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.insert_pipeline);
+                pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.set_bind_group(1, &self.grid_bind_group, &[]);
+                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gpu-collision-candidate-pass"), timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.candidates_pipeline);
+                pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.set_bind_group(1, &self.grid_bind_group, &[]);
+                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gpu-collision-correction-pass"), timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.correction_pipeline);
+                pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.set_bind_group(1, &self.grid_bind_group, &[]);
+                pass.set_bind_group(2, &self.correction_bind_group, &[]);
+                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("gpu-collision-apply-pass"), timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.apply_pipeline);
+                pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.set_bind_group(2, &self.correction_bind_group, &[]);
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
         }
