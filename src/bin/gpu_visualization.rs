@@ -852,6 +852,8 @@ impl GpuState {
                 });
                 pass.set_pipeline(&self.movement_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
+                pass.set_bind_group(1, &self.grid_bind_group, &[]);
+                pass.set_bind_group(2, &self.correction_bind_group, &[]);
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
             encoder.clear_buffer(&self.bucket_counts_buffer, 0, None);
