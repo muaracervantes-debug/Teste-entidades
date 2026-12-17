@@ -581,6 +581,69 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    // Resume a primeira divergencia observada na cadeia de operacoes.
+    // A ordem segue STAGES, e os operandos anteriores sao exibidos em bits
+    // para permitir verificar se CPU e GPU receberam exatamente as mesmas entradas.
+    if let Some(stage) = first_mismatch.iter().position(Option::is_some) {
+        let (contact, i, j, cpu_bits, gpu_bits, cpu, gpu, ulps) =
+            first_mismatch[stage].expect("stage selecionado possui divergencia");
+        println!(
+            "FIRST_DIVERGENCE stage={} contact={} pair=({}, {}) CPU={:.10e} CPU_BITS=0x{:08x} GPU={:.10e} GPU_BITS=0x{:08x} ULP={}",
+            STAGES[stage], contact, i, j, cpu, cpu_bits, gpu, gpu_bits, ulps
+        );
+        let context_start = stage.saturating_sub(5);
+        for context_stage in context_start..stage {
+            let context_cpu = cpu_values[contact][context_stage];
+            let context_gpu =
+                f32::from_bits(gpu_values[contact].bits[context_stage]);
+            println!(
+                "FIRST_DIVERGENCE_INPUT stage={} CPU={:.10e} CPU_BITS=0x{:08x} GPU={:.10e} GPU_BITS=0x{:08x} equal={}",
+                STAGES[context_stage],
+                context_cpu,
+                context_cpu.to_bits(),
+                context_gpu,
+                context_gpu.to_bits(),
+                context_cpu.to_bits() == context_gpu.to_bits()
+            );
+        }
+    } else {
+        println!("FIRST_DIVERGENCE none");
+    }
+
+    let mut contacts_with_divergence = 0usize;
+    let mut first_contact_divergences = 0usize;
+    for (contact, values) in cpu_values.iter().enumerate() {
+        let first_stage = (0..STAGES.len())
+            .find(|&stage| values[stage].to_bits() != gpu_values[contact].bits[stage]);
+        if let Some(stage) = first_stage {
+            contacts_with_divergence += 1;
+            if first_contact_divergences < 20 {
+                let pair = pairs[contact].ij;
+                let cpu = values[stage];
+                let gpu = f32::from_bits(gpu_values[contact].bits[stage]);
+                println!(
+                    "CONTACT_FIRST_DIVERGENCE contact={} pair=({}, {}) stage={} CPU={:.10e} CPU_BITS=0x{:08x} GPU={:.10e} GPU_BITS=0x{:08x} ULP={}",
+                    contact,
+                    pair[0],
+                    pair[1],
+                    STAGES[stage],
+                    cpu,
+                    cpu.to_bits(),
+                    gpu,
+                    gpu.to_bits(),
+                    ulp_distance(cpu, gpu)
+                );
+                first_contact_divergences += 1;
+            }
+        }
+    }
+    println!(
+        "DIVERGENCE_COVERAGE contacts_with_any_stage_divergence={} total_contacts={} first_contacts_printed={}",
+        contacts_with_divergence,
+        pairs.len(),
+        first_contact_divergences
+    );
+
     // Avalia o efeito da quantizacao fixa e da acumulacao por entidade
     // usando os valores efetivamente produzidos pela GPU para cada contato.
     // A quantizacao e reproduzida no host com a mesma regra do audit CSR.
