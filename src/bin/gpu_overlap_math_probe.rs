@@ -881,7 +881,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     // Rastreia os dois sentidos do contato apontado pela auditoria.
     for i in 0..pairs.len() {
         let pair = pairs[i].ij;
-        if (pair == [26488, 26758] || pair == [26758, 26488]) {
+        if pair == [26488, 26758] || pair == [26758, 26488] {
             println!(
                 "TARGET_CONTACT contact={} pair=({}, {})",
                 i, pair[0], pair[1]
@@ -902,7 +902,5 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    drop(bytes);
-    readback.unmap();
     Ok(())
 }
