@@ -537,7 +537,7 @@ impl GpuState {
         });
         let insert_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("gpu-spatial-hash-insert-pipeline"),
-            layout: None,
+            layout: Some(&compute_pipeline_layout),
             module: &compute_shader,
             entry_point: Some("insert_agents"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -546,7 +546,7 @@ impl GpuState {
         let candidates_pipeline =
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("gpu-spatial-hash-candidates-pipeline"),
-                layout: None,
+                layout: Some(&compute_pipeline_layout),
                 module: &compute_shader,
                 entry_point: Some("find_candidates"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -555,7 +555,7 @@ impl GpuState {
         let correction_pipeline =
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("gpu-collision-correction-pipeline"),
-                layout: None,
+                layout: Some(&compute_pipeline_layout),
                 module: &compute_shader,
                 entry_point: Some("calculate_corrections"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -563,7 +563,7 @@ impl GpuState {
             });
         let apply_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("gpu-collision-apply-pipeline"),
-            layout: None,
+            layout: Some(&compute_pipeline_layout),
             module: &compute_shader,
             entry_point: Some("apply_corrections"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
