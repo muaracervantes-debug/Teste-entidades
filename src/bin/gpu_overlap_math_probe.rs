@@ -463,76 +463,104 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ),
         usage: wgpu::BufferUsages::STORAGE,
     });
-    let pair_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("csr-contact-pairs"),
-        contents: bytemuck::cast_slice(&pairs),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-    let output_size = (pairs.len().max(1) * std::mem::size_of::<Probe>()) as u64;
-    let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("gpu-intermediate-bit-patterns"),
-        size: output_size,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("math-probe-readback"),
-        size: output_size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("math-probe-bind-group"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: pos_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: pair_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: output_buffer.as_entire_binding(),
-            },
-        ],
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("math-probe-encoder"),
-    });
-    {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("math-probe-pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups((pairs.len() as u32).div_ceil(WG), 1, 1);
+    let limits = device.limits();
+    let bytes_per_probe = std::mem::size_of::<Probe>() as u64;
+    let max_contacts_by_binding = limits.max_storage_buffer_binding_size as u64 / bytes_per_probe;
+    let max_contacts_by_buffer = limits.max_buffer_size / bytes_per_probe;
+    let max_contacts_by_dispatch =
+        limits.max_compute_workgroups_per_dimension as u64 * WG as u64;
+    let chunk_capacity = max_contacts_by_binding
+        .min(max_contacts_by_buffer)
+        .min(max_contacts_by_dispatch) as usize;
+    if !pairs.is_empty() && chunk_capacity == 0 {
+        return Err("Limite da GPU insuficiente para armazenar um registro Probe".into());
     }
-    encoder.copy_buffer_to_buffer(&output_buffer, 0, &readback, 0, output_size);
-    let submission = queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    let (tx, rx) = mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    device.poll(wgpu::PollType::Wait {
-        submission_index: submission,
-        timeout: Some(Duration::from_secs(120)),
-    })?;
-    rx.recv_timeout(Duration::from_secs(120))??;
-    let bytes = slice.get_mapped_range()?;
+
+    // Mantem os resultados GPU no host para que a auditoria posterior preserve
+    // a ordem original dos contatos sem exigir um unico buffer GPU gigante.
+    let mut gpu_values = Vec::<Probe>::with_capacity(pairs.len());
+    for (chunk_index, pair_chunk) in pairs.chunks(chunk_capacity.max(1)).enumerate() {
+        let pair_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("csr-contact-pairs-chunk"),
+            contents: bytemuck::cast_slice(pair_chunk),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let output_size = pair_chunk.len() as u64 * bytes_per_probe;
+        let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu-intermediate-bit-patterns-chunk"),
+            size: output_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("math-probe-readback-chunk"),
+            size: output_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("math-probe-bind-group"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: pos_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: pair_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: output_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("math-probe-encoder-chunk"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("math-probe-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups((pair_chunk.len() as u32).div_ceil(WG), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output_buffer, 0, &readback, 0, output_size);
+        let submission = queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        let (tx, rx) = mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        device.poll(wgpu::PollType::Wait {
+            submission_index: submission,
+            timeout: Some(Duration::from_secs(120)),
+        })?;
+        rx.recv_timeout(Duration::from_secs(120))??;
+        {
+            let mapped = slice.get_mapped_range()?;
+            let chunk_values: &[Probe] = bytemuck::cast_slice(&mapped);
+            gpu_values.extend_from_slice(chunk_values);
+        }
+        readback.unmap();
+        println!(
+            "GPU_PROBE_CHUNK index={} contacts={} total={}/{}",
+            chunk_index + 1,
+            pair_chunk.len(),
+            gpu_values.len(),
+            pairs.len()
+        );
+    }
 
     let mut mismatch_counts = [0usize; 53];
     let mut max_ulp_distances = [0u32; 53];
     let mut first_mismatch: [Option<(usize, u32, u32, u32, u32, f32, f32, u32)>; 53] = [None; 53];
     for (contact, values) in cpu_values.iter().enumerate() {
-        let base = contact * 212;
         for stage in 0..53 {
-            let gpu_bits =
-                u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
+            let gpu_bits = gpu_values[contact].bits[stage];
             let cpu_bits = values[stage].to_bits();
             let gpu_value = f32::from_bits(gpu_bits);
             let ulps = ulp_distance(values[stage], gpu_value);
@@ -569,12 +597,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
         for axis in 0..2 {
             let baseline_stage = 11 + axis;
             let inverse_stage = 51 + axis;
-            let baseline_gpu = f32::from_bits(u32::from_le_bytes(
-                bytes[base + baseline_stage * 4..base + baseline_stage * 4 + 4].try_into()?,
-            ));
-            let inverse_gpu = f32::from_bits(u32::from_le_bytes(
-                bytes[base + inverse_stage * 4..base + inverse_stage * 4 + 4].try_into()?,
-            ));
+            let baseline_gpu = f32::from_bits(gpu_values[contact].bits[baseline_stage]);
+            let inverse_gpu = f32::from_bits(gpu_values[contact].bits[inverse_stage]);
             let baseline_cpu_q = quantize_fixed(cpu_values[contact][baseline_stage]);
             let baseline_gpu_q = quantize_fixed(baseline_gpu);
             let inverse_cpu_q = quantize_fixed(cpu_values[contact][inverse_stage]);
@@ -639,12 +663,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut gpu_totals = vec![[0i64; 2]; n];
         for (contact, pair) in pairs.iter().enumerate() {
             let agent = pair.ij[0] as usize;
-            let base = contact * std::mem::size_of::<Probe>();
             for axis in 0..2 {
                 let stage = 51 + axis;
-                let gpu_value = f32::from_bits(u32::from_le_bytes(
-                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
-                ));
+                let gpu_value = f32::from_bits(gpu_values[contact].bits[stage]);
                 let cpu_q = quantize_fixed_with_epsilon(cpu_values[contact][stage], epsilon);
                 let gpu_q = quantize_fixed_with_epsilon(gpu_value, epsilon);
                 cpu_totals[agent][axis] += cpu_q;
@@ -682,12 +703,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         let mut gpu_totals = vec![[0i64; 2]; n];
         for (contact, pair) in pairs.iter().enumerate() {
             let agent = pair.ij[0] as usize;
-            let base = contact * std::mem::size_of::<Probe>();
             for axis in 0..2 {
                 let stage = 51 + axis;
-                let gpu_value = f32::from_bits(u32::from_le_bytes(
-                    bytes[base + stage * 4..base + stage * 4 + 4].try_into()?,
-                ));
+                let gpu_value = f32::from_bits(gpu_values[contact].bits[stage]);
                 let cpu_value = cpu_values[contact][stage];
                 let cpu_q = quantize_fixed_policy(cpu_value, policy);
                 let gpu_q = quantize_fixed_policy(gpu_value, policy);
@@ -865,14 +883,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     for i in 0..pairs.len() {
         let pair = pairs[i].ij;
         if (pair == [26488, 26758] || pair == [26758, 26488]) {
-            let base = i * std::mem::size_of::<Probe>();
             println!(
                 "TARGET_CONTACT contact={} pair=({}, {})",
                 i, pair[0], pair[1]
             );
             for stage in 0..STAGES.len() {
-                let gpu_bits =
-                    u32::from_le_bytes(bytes[base + stage * 4..base + stage * 4 + 4].try_into()?);
+                let gpu_bits = gpu_values[i].bits[stage];
                 let cpu_bits = cpu_values[i][stage].to_bits();
                 let gpu_value = f32::from_bits(gpu_bits);
                 println!(
