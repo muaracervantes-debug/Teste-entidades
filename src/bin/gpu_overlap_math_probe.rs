@@ -650,7 +650,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ("sqrt_reciprocal", 57usize),
         ("normal_x", 61usize),
         ("normal_y", 65usize),
-    ]) {
+    ] {
         let first = (0..pairs.len()).find(|&contact| {
             cpu_values[contact][base + 2].to_bits() != gpu_values[contact].bits[base + 2]
                 || cpu_values[contact][base + 3].to_bits() != gpu_values[contact].bits[base + 3]
