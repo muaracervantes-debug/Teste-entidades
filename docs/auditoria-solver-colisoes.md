@@ -407,3 +407,94 @@ A próxima leitura deve concentrar-se em:
 2. localizar e documentar os outros binários GPU e separar broad phase, narrow phase, movimento e resolução;
 3. definir o pipeline mínimo de jogo (integrar → detectar → corrigir posições → resolver velocidades, ou outra ordem justificada);
 4. estabelecer se o conjunto de contatos será reconstruído por iteração ou mantido por frame, com evidência de custo e qualidade.
+
+
+## 13. Novas descobertas: contratos da API, atomicidade e resposta de impulso
+
+### 13.1 Pares de colisão não são validados pelos solvers
+
+Arquivos:
+- `src/collision/pair.rs`
+- `src/collision/detector.rs`
+- `src/collision/solver.rs`
+
+`CollisionPair::new` normaliza índices e rejeita pares com índice igual, mas os campos `a` e `b` são públicos. Um detector customizado pode construir diretamente `CollisionPair { a, b }` sem passar pelo construtor.
+
+Os solvers usam `split_at_mut(pair.b)`, `left[pair.a]` e `right[0]` sem validar:
+- `a < b`;
+- `b < world.len()`;
+- `a != b).
+
+**Conclusão confirmada:** a trait pública `CollisionDetector` permite que uma implementação externa retorne pares malformados e cause panic em vez de retornar `SolverError`. Os detectores internos respeitam o contrato, então isso não demonstra falha nos cenários internos atuais. É, porém, uma fragilidade concreta da fronteira da API.
+
+**Correção futura sugerida:** validar a lista de contatos na fronteira do solver (ou tornar a construção inválida impossível), retornando erro tipado. Não alterar agora sem decidir o contrato público.
+
+### 13.2 Solvers não oferecem a mesma atomicidade que World::integrate
+
+`World::integrate` calcula todas as novas posições primeiro e só depois modifica o mundo; se encontrar estado não finito, nenhuma posição é atualizada.
+
+Os solvers, por outro lado, atualizam o mundo incrementalmente:
+- PBD/Relaxed PBD/Positional Correction aplicam contato por contato;
+- ImpulseSolver aplica impulso contato por contato;
+- Jacobi calcula os deslocamentos de uma iteração e depois aplica agente por agente.
+
+Se uma operação posterior retornar `NonFiniteCorrection` ou `NonFiniteImpulse`, alterações anteriores da mesma chamada podem já ter sido aplicadas. Portanto, o mundo pode ficar parcialmente atualizado após erro.
+
+**Classificação:** diferença de contrato/robustez confirmada por leitura do fluxo. A ocorrência exige dados ou operações que causem erro no meio da execução; não foi reproduzida em teste.
+
+**Teste necessário:** construir uma cena em que um contato inicial válido seja processado antes de um estado inválido ou overflow posterior e verificar se a chamada deixa o mundo parcialmente modificado. Depois decidir se a atomicidade é requisito do motor. Para simulação em produção, rollback ou cálculo em buffers temporários pode ser desejável.
+
+### 13.3 Os campos públicos de Agent enfraquecem as validações dos construtores
+
+Os construtores validam posição, velocidade, raio e massa inversa, mas `Agent` expõe todos esses campos como públicos. `World::new` também aceita agentes sem revalidação, e `agents_mut` permite mutação irrestrita.
+
+Assim, valores NaN, infinitos, raios negativos ou massas inversas negativas podem entrar no mundo depois da construção. A integração só valida posição e velocidade; detectores e solvers não fazem uma validação global equivalente antes de usar os demais campos.
+
+**Conclusão:** a validação de `Agent::try_new` é uma validação de entrada, não uma garantia contínua de invariantes do mundo.
+
+**Decisão arquitetural pendente:** manter API mutável com precondição explícita e validação por etapa, ou encapsular campos e oferecer setters validados.
+
+### 13.4 ImpulseSolver é um solver sequencial de uma passagem
+
+O solver detecta a lista de contatos uma vez e aplica os impulsos sequencialmente, atualizando as velocidades imediatamente. Em cenas com múltiplos contatos, o impulso aplicado a um par altera a velocidade usada nos pares seguintes.
+
+Isso é uma forma de resolução sequencial de contatos, mas atualmente:
+- não há iterações configuráveis;
+- não há redetecção durante a chamada;
+- não há warm starting;
+- a ordem dos pares pode afetar a solução de redes de contato;
+- não há correção posicional de penetração.
+
+**Conclusão:** o solver é adequado como implementação simples para colisões isoladas, mas ainda não está validado para pilhas, clusters ou muitos contatos simultâneos. Não devemos assumir que uma passagem seja suficiente para o jogo.
+
+### 13.5 Centro coincidente no ImpulseSolver
+
+Para distância zero, o impulso usa normal fixa `(1, 0)`. A correção posicional também usa essa normal, mas no shader experimental há uma política diferente para distâncias até `1e-6`.
+
+Em centros coincidentes, a normal não é determinada geometricamente. O eixo fixo é uma convenção determinística, não uma solução física única. Em pares múltiplos coincidentes, a sequência e os índices podem determinar o padrão de separação.
+
+### 13.6 Semântica de estatísticas
+
+`SolverStats.corrections_applied` também é incrementado pelo `ImpulseSolver` quando um impulso de velocidade é aplicado. O nome pode induzir a leitura de que houve correção posicional, embora isso não aconteça.
+
+Não é um erro numérico, mas recomenda-se considerar um nome/contador mais geral, como `contacts_resolved`, ou estatísticas separadas para correções posicionais e impulsos.
+
+---
+
+## 14. Lacunas de testes identificadas nesta etapa
+
+- [ ] Detector customizado retornando `a == b`, `a > b` ou índice fora dos limites.
+- [ ] Verificar comportamento do mundo após erro no meio de uma chamada de solver.
+- [ ] Testar agentes mutados para NaN/Inf/raio negativo/massa inversa negativa.
+- [ ] ImpulseSolver com três ou mais corpos em cadeia e em cluster.
+- [ ] Reverter a ordem dos contatos no ImpulseSolver e medir a diferença.
+- [ ] ImpulseSolver com massas diferentes e estáticos, medindo momento linear.
+- [ ] ImpulseSolver com restituição 0 e 1, sem atrito, medindo energia cinética.
+- [ ] ImpulseSolver com atrito, medindo dissipação de energia e impulso tangencial.
+- [ ] Contatos simultâneos em cenas densas com mais de uma passagem/iteração.
+
+## 15. Estado atualizado da auditoria
+
+A inspeção estática já identificou fragilidades concretas de contrato de API e robustez, além das hipóteses numéricas anteriores. Ainda não foi executada uma bateria independente de testes matemáticos nesta etapa; portanto, nenhuma destas observações deve ser confundida com prova de que o solver falha nos cenários normais do benchmark.
+
+**Prioridade técnica imediata:** construir o pequeno oráculo independente e testes analíticos para dois corpos; em paralelo, testar a ordem e convergência dos solvers em três ou mais corpos. Isso fornece uma base objetiva antes de mexer no algoritmo GPU.
