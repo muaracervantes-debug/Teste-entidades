@@ -6,7 +6,7 @@ const D: f32 = 0.009;
 const SCALE: f32 = 1_000_000.0;
 const INV_SCALE: f32 = 0.000001;
 const WG: u32 = 256;
-const STAGES: [&str; 69] = [
+const STAGES: [&str; 87] = [
     "dx",
     "dy",
     "dx_squared",
