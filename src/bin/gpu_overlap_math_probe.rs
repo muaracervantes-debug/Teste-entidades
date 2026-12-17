@@ -643,6 +643,52 @@ async fn run() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    // Compara divisao e multiplicacao pelo reciproco usando operandos CPU congelados.
+    // A GPU recebe os mesmos bits de numerador/denominador; assim isolamos a operacao.
+    for (let (name, base) in [
+        ("sqrt_quotient", 53usize),
+        ("sqrt_reciprocal", 57usize),
+        ("normal_x", 61usize),
+        ("normal_y", 65usize),
+    ]) {
+        let first = (0..pairs.len()).find(|&contact| {
+            cpu_values[contact][base + 2].to_bits() != gpu_values[contact].bits[base + 2]
+                || cpu_values[contact][base + 3].to_bits() != gpu_values[contact].bits[base + 3]
+        });
+        if let Some(contact) = first {
+            let pair = pairs[contact].ij;
+            let numerator = cpu_values[contact][base];
+            let denominator = cpu_values[contact][base + 1];
+            let cpu_div = cpu_values[contact][base + 2];
+            let gpu_div = f32::from_bits(gpu_values[contact].bits[base + 2]);
+            let cpu_recip = cpu_values[contact][base + 3];
+            let gpu_recip = f32::from_bits(gpu_values[contact].bits[base + 3]);
+            println!(
+                "DIVISION_ISOLATION operation={} contact={} pair=({}, {}) numerator={:.10e} numerator_bits=0x{:08x} denominator={:.10e} denominator_bits=0x{:08x} CPU_div={:.10e} CPU_div_bits=0x{:08x} GPU_div={:.10e} GPU_div_bits=0x{:08x} div_ULP={} CPU_a_times_inv_b={:.10e} CPU_recip_bits=0x{:08x} GPU_a_times_inv_b={:.10e} GPU_recip_bits=0x{:08x} reciprocal_product_ULP={}",
+                name,
+                contact,
+                pair[0],
+                pair[1],
+                numerator,
+                numerator.to_bits(),
+                denominator,
+                denominator.to_bits(),
+                cpu_div,
+                cpu_div.to_bits(),
+                gpu_div,
+                gpu_div.to_bits(),
+                ulp_distance(cpu_div, gpu_div),
+                cpu_recip,
+                cpu_recip.to_bits(),
+                gpu_recip,
+                gpu_recip.to_bits(),
+                ulp_distance(cpu_recip, gpu_recip)
+            );
+        } else {
+            println!("DIVISION_ISOLATION operation={} identical_results=true", name);
+        }
+    }
+
     // Resume a primeira divergencia observada na cadeia de operacoes.
     // A ordem segue STAGES, e os operandos anteriores sao exibidos em bits
     // para permitir verificar se CPU e GPU receberam exatamente as mesmas entradas.
