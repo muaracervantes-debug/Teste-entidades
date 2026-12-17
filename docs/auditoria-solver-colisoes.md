@@ -345,3 +345,65 @@ A leitura do spatial hash não revelou até agora um erro evidente na estratégi
 3. Comparar spatial hash e brute force contra esse oráculo.
 4. Adicionar testes analíticos de conservação de centro de massa e momento para pares isolados.
 5. Adicionar cenários de cluster/estrela/coincidentes e curvas de qualidade por iteração.
+
+
+## 11. Inspeção dos executáveis e do experimento GPU
+
+Arquivos:
+- `src/main.rs`
+- `src/bin/gpu_overlap_resolution.rs`
+- `src/core/mod.rs`
+- `src/collision/mod.rs`
+
+### 11.1 Ainda não existe um pipeline completo do jogo nesta branch
+
+O `src/main.rs` atual:
+- gera um mundo inicial;
+- cria um snapshot;
+- imprime população, seed e timestep;
+- no modo benchmark, executa a matriz de benchmarks estáticos.
+
+Ele não executa um loop contínuo de frames nem encadeia integração, solver posicional e solver de impulso. Os módulos `core` e `collision` são uma biblioteca/laboratório de simulação; a ordem real do futuro jogo ainda não está implementada/demonstrada neste entrypoint.
+
+**Implicação:** não podemos avaliar a física completa do jogo apenas olhando para `World::integrate` ou `ImpulseSolver`. Primeiro precisamos definir e testar explicitamente o pipeline temporal que o jogo usará.
+
+### 11.2 Escopo do executável `gpu_overlap_resolution`
+
+O executável `src/bin/gpu_overlap_resolution.rs` é um experimento específico de correção posicional Jacobi:
+- populações 1k, 10k, 50k e 100k;
+- oito iterações;
+- raio e diâmetro constantes;
+- massa efetiva uniforme (o shader divide a correção igualmente entre os dois agentes);
+- fator de relaxamento constante;
+- conjunto de contatos construído inicialmente e convertido em adjacência CSR;
+- shader acumula correções por agente e depois aplica as posições.
+
+Ele não é ainda um simulador completo de entidades: não inclui integração por velocidade, massa variável, gravidade/aceleração, resposta de impulso ou atualização de velocidades.
+
+### 11.3 Regra de normal para distâncias quase nulas no shader
+
+No WGSL de `gpu_overlap_resolution.rs`, a normal é calculada pela divisão por distância somente quando `distance_squared > 1e-12`. Abaixo desse limite, o shader escolhe uma direção determinística baseada nos índices do par, alternando eixo e sinal.
+
+Já a correção posicional CPU em `src/collision/solver.rs` usa a normal geométrica sempre que `distance > 0`, mesmo que seja extremamente pequena; usa `(1, 0)` somente quando a distância é exatamente zero.
+
+**Conclusão:** as regras não são equivalentes para pares com distância positiva muito pequena (até aproximadamente `1e-6` na unidade de mundo) e também não são equivalentes para centros exatamente coincidentes. Isso é uma diferença algorítmica, não apenas uma diferença de arredondamento. Seu impacto depende de quantos desses pares existem nos cenários medidos; precisa ser quantificado antes de mudar qualquer regra.
+
+### 11.4 O conjunto de contatos é congelado no experimento GPU
+
+O CSR é construído a partir dos contatos iniciais e reutilizado nas oito iterações. Assim, pares que se tornam sobrepostos durante a resolução mas não estavam no conjunto inicial não são adicionados. Isso difere do `PbdSolver` e do `JacobiPositionalCorrectionSolver` CPU da biblioteca, que chamam o detector novamente a cada iteração.
+
+O comportamento pode ser uma escolha de desempenho para esse experimento, mas limita a comparação com um solver CPU que redetecta a cada iteração. A comparação só é justa se ambos usarem o mesmo conjunto de contatos em cada etapa, ou se a diferença for explicitamente parte do que está sendo avaliado.
+
+### 11.5 Efeito na interpretação dos resultados anteriores
+
+Resultados de `gpu_overlap_resolution` devem ser interpretados como comparação de um kernel Jacobi com contatos iniciais congelados, raio/massa uniformes e política própria para distâncias quase nulas. Eles não devem ser tratados automaticamente como validação do pipeline CPU completo ou como evidência final de correção física do futuro jogo.
+
+---
+
+## 12. Próxima investigação
+
+A próxima leitura deve concentrar-se em:
+1. comparar precisamente a implementação CPU de referência dentro de `gpu_overlap_resolution.rs` com o shader, incluindo acumulação, quantização e atualização;
+2. localizar e documentar os outros binários GPU e separar broad phase, narrow phase, movimento e resolução;
+3. definir o pipeline mínimo de jogo (integrar → detectar → corrigir posições → resolver velocidades, ou outra ordem justificada);
+4. estabelecer se o conjunto de contatos será reconstruído por iteração ou mantido por frame, com evidência de custo e qualidade.
