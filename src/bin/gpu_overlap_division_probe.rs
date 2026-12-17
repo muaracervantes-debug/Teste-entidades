@@ -84,13 +84,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
             if ds >= D * D { continue; }
 
             let mut estimate = f32::from_bits((ds.to_bits() >> 1) + 0x1fc0_0000);
+            let initial_estimate = estimate;
             for _ in 0..5 {
                 let quotient = ds / estimate;
                 estimate = (estimate + quotient) * 0.5;
             }
             // Four isolated divisions, using CPU-frozen operands for both devices.
             inputs.push(DivisionInput {
-                values: [ds, estimate, 1.0, estimate, dx, estimate, dy, estimate],
+                values: [ds, initial_estimate, 1.0, initial_estimate, dx, estimate, dy, estimate],
             });
         }
     }
