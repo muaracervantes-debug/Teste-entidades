@@ -16,7 +16,9 @@ use winit::{
 const DEFAULT_POPULATION: usize = 100_000;
 const WORKGROUP_SIZE: u32 = 256;
 const CELL_SIZE: f32 = 0.009;
-const HASH_SIZE: u32 = 131_072;
+const GRID_WIDTH: u32 = 224;
+const GRID_OFFSET: i32 = 112;
+const GRID_CELL_COUNT: u32 = GRID_WIDTH * GRID_WIDTH;
 const BUCKET_CAPACITY: u32 = 32;
 const MAX_CANDIDATES: u32 = 72;
 const RELAXATION: f32 = 0.8;
@@ -352,7 +354,8 @@ impl GpuState {
                     @group(2) @binding(0) var<storage, read_write> corrections: array<vec2<f32>>;
 
                     const CELL_SIZE: f32 = 0.009;
-                    const HASH_SIZE: u32 = 131072u;
+                    const GRID_WIDTH: u32 = 224u;
+                    const GRID_OFFSET: i32 = 112;
                     const BUCKET_CAPACITY: u32 = 32u;
                     const MAX_CANDIDATES: u32 = 72u;
                     const DIAMETER: f32 = 0.009;
@@ -361,11 +364,6 @@ impl GpuState {
 
                     fn cell_of(position: vec2<f32>) -> vec2<i32> {
                         return vec2<i32>(floor(position / CELL_SIZE));
-                    }
-                    fn hash_cell(cell: vec2<i32>) -> u32 {
-                        let x = bitcast<u32>(cell.x) * 73856093u;
-                        let y = bitcast<u32>(cell.y) * 19349663u;
-                        return (x ^ y) & (HASH_SIZE - 1u);
                     }
 
                     @compute @workgroup_size(256)
@@ -387,14 +385,13 @@ impl GpuState {
                         let index = id.x;
                         if (index >= arrayLength(&agents)) { return; }
                         let cell = cell_of(agents[index].position);
-                        let bucket = hash_cell(cell);
+                        let bucket = u32(cell.x + GRID_OFFSET) + u32(cell.y + GRID_OFFSET) * GRID_WIDTH;
                         let slot = atomicAdd(&bucket_counts[bucket], 1u);
                         if (slot >= BUCKET_CAPACITY) {
                             atomicAdd(&overflow[0], 1u);
                             return;
                         }
-                        bucket_entries[bucket * BUCKET_CAPACITY + slot] =
-                            vec4<u32>(index, bitcast<u32>(cell.x), bitcast<u32>(cell.y), 0u);
+                        bucket_entries[bucket * BUCKET_CAPACITY + slot] = vec4<u32>(index, 0u, 0u, 0u);
                     }
 
                     @compute @workgroup_size(256)
@@ -406,13 +403,17 @@ impl GpuState {
                         for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
                             for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
                                 let target_cell = base_cell + vec2<i32>(dx, dy);
-                                let bucket = hash_cell(target_cell);
+                                if (any(target_cell < vec2<i32>(-GRID_OFFSET, -GRID_OFFSET)) ||
+                                    any(target_cell >= vec2<i32>(GRID_OFFSET, GRID_OFFSET))) {
+                                    continue;
+                                }
+                                let bucket = u32(target_cell.x + GRID_OFFSET) +
+                                    u32(target_cell.y + GRID_OFFSET) * GRID_WIDTH;
                                 let count = min(atomicLoad(&bucket_counts[bucket]), BUCKET_CAPACITY);
                                 for (var slot = 0u; slot < count; slot = slot + 1u) {
                                     let entry = bucket_entries[bucket * BUCKET_CAPACITY + slot];
-                                    let entry_cell = vec2<i32>(bitcast<i32>(entry.y), bitcast<i32>(entry.z));
                                     let other = entry.x;
-                                    if (all(entry_cell == target_cell) && other != index) {
+                                    if (other != index) {
                                         let delta = agents[index].position - agents[other].position;
                                         if (dot(delta, delta) < DIAMETER_SQUARED) {
                                             if (found < MAX_CANDIDATES) {
@@ -635,13 +636,13 @@ impl GpuState {
 
         let bucket_counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu-collision-bucket-counts"),
-            size: u64::from(HASH_SIZE) * 4,
+            size: u64::from(GRID_CELL_COUNT) * 4,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let bucket_entries_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu-collision-bucket-entries"),
-            size: u64::from(HASH_SIZE) * u64::from(BUCKET_CAPACITY) * 16,
+            size: u64::from(GRID_CELL_COUNT) * u64::from(BUCKET_CAPACITY) * 16,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
