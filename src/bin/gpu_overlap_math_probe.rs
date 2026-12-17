@@ -645,7 +645,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     // Compara divisao e multiplicacao pelo reciproco usando operandos CPU congelados.
     // A GPU recebe os mesmos bits de numerador/denominador; assim isolamos a operacao.
-    for ( (name, base) in [
+    for (name, base) in [
         ("sqrt_quotient", 53usize),
         ("sqrt_reciprocal", 57usize),
         ("normal_x", 61usize),
