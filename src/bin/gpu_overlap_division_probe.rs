@@ -245,9 +245,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    device.poll(wgpu::PollType::Wait)?;
+    device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    })?;
     receiver.recv()??;
-    let mapped = slice.get_mapped_range();
+    let mapped = slice.get_mapped_range()?;
     let gpu: &[DivisionOutput] = bytemuck::cast_slice(&mapped);
     let op_names = ["sqrt_quotient", "sqrt_reciprocal", "normal_x", "normal_y"];
     let method_names = ["native", "reciprocal_product", "refined_1", "refined_2"];
