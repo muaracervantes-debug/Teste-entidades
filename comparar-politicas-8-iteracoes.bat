@@ -22,10 +22,16 @@ if not exist "%EXE%" (
     exit /b 1
 )
 
+set "COMBINED=gpu-overlap-math-probe-all-iterations.log"
+if exist "%COMBINED%" del "%COMBINED%"
+> "%COMBINED%" echo ==========================================
+>> "%COMBINED%" echo LOG UNIFICADO - GPU OVERLAP MATH PROBE
+>> "%COMBINED%" echo ==========================================
+
 echo.
 echo ==========================================
 echo Comparando as politicas nas 8 iteracoes
-echo Os logs completos serao salvos em arquivos .log
+echo Serão criados 8 logs individuais e 1 log unificado.
 echo ==========================================
 
 for /L %%I in (1,1,8) do call :run_iteration %%I
@@ -33,7 +39,8 @@ for /L %%I in (1,1,8) do call :run_iteration %%I
 echo.
 echo ==========================================
 echo Teste concluido.
-echo Logs: gpu-overlap-math-probe-iteration-1.log ate -8.log
+echo Logs individuais: gpu-overlap-math-probe-iteration-1.log ate -8.log
+echo Log unificado: %COMBINED%
 echo ==========================================
 pause
 exit /b 0
@@ -49,14 +56,21 @@ set "LOG=gpu-overlap-math-probe-iteration-%I%.log"
 
 echo.
 echo ===== ITERACAO %I% =====
+>> "%COMBINED%" echo.
+>> "%COMBINED%" echo ==================================================
+>> "%COMBINED%" echo ITERACAO %I% - ENTRADA: %FILE%
+>> "%COMBINED%" echo ==================================================
+
 if not exist "%FILE%" (
     echo ARQUIVO NAO ENCONTRADO: %FILE%
+    >> "%COMBINED%" echo ARQUIVO NAO ENCONTRADO: %FILE%
     exit /b 0
 )
 
 "%EXE%" "%FILE%" > "%LOG%" 2>&1
 set "PROBE_EXIT=%ERRORLEVEL%"
 
+type "%LOG%" >> "%COMBINED%"
 findstr /C:"Snapshot:" /C:"ROUNDING_POLICY" "%LOG%"
 if errorlevel 1 (
     echo Nao foram encontradas linhas de resumo. Saida completa:
@@ -64,5 +78,6 @@ if errorlevel 1 (
 )
 if not "%PROBE_EXIT%"=="0" (
     echo ERRO: o probe terminou com codigo %PROBE_EXIT%. Consulte %LOG%.
+    >> "%COMBINED%" echo PROBE EXIT CODE: %PROBE_EXIT%
 )
 exit /b 0
