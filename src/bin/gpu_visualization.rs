@@ -879,9 +879,11 @@ impl GpuState {
         let resolve_buffer = self.timestamp_resolve_buffer.as_ref().unwrap();
         let readback_buffer = self.timestamp_readback_buffer.as_ref().unwrap();
         let byte_count = u64::from(query_count) * 8;
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("gpu-2-timestamp-resolve-encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gpu-2-timestamp-resolve-encoder"),
+            });
         encoder.resolve_query_set(query_set, 0..query_count, resolve_buffer, 0);
         encoder.copy_buffer_to_buffer(resolve_buffer, 0, readback_buffer, 0, byte_count);
         self.queue.submit([encoder.finish()]);
@@ -910,7 +912,10 @@ impl GpuState {
             }
         }
         let samples = f64::from(self.profiled_steps);
-        let averages_us: Vec<f64> = totals_ns.iter().map(|value| value / samples / 1000.0).collect();
+        let averages_us: Vec<f64> = totals_ns
+            .iter()
+            .map(|value| value / samples / 1000.0)
+            .collect();
         let total_us: f64 = averages_us.iter().sum();
         let mut passes = serde_json::Map::new();
         for (index, name) in PROFILE_PASSES.iter().enumerate() {
