@@ -895,7 +895,7 @@ impl GpuState {
         });
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
         receiver.recv()??;
-        let mapped = slice.get_mapped_range();
+        let mapped = slice.get_mapped_range()?;
         let timestamps: Vec<u64> = mapped
             .chunks_exact(8)
             .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
@@ -1131,8 +1131,8 @@ fn write_test_results(app: &mut App) -> Result<(), Box<dyn Error>> {
     let (adapter_name, backend) = app
         .gpu
         .as_ref()
-        .map(|gpu| (gpu.adapter_name.as_str(), format!("{:?}", gpu.backend)))
-        .unwrap_or(("unknown", "unknown".to_string()));
+        .map(|gpu| (gpu.adapter_name.clone(), format!("{:?}", gpu.backend)))
+        .unwrap_or_else(|| ("unknown".to_string(), "unknown".to_string()));
     let gpu_profiling = match app.gpu.as_mut() {
         Some(gpu) => gpu.collect_timestamp_results()?,
         None => serde_json::json!({"supported": false, "reason": "gpu_not_initialized"}),
