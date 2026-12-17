@@ -250,3 +250,98 @@ Depois de validar casos pequenos, executar sequências longas e cenários maiore
 - Testes existentes: identificar lacunas e reaproveitar fixtures.
 
 **Atualização contínua:** acrescentar abaixo novas evidências, resultados de testes, arquivos/linhas relevantes, decisões e itens resolvidos. Distinguir sempre observação confirmada de hipótese.
+
+
+## 8. Inspeção adicional: agentes, cenários e broad phase
+
+### 8.1 Invariantes de Agent e mutabilidade
+
+Arquivo: `src/core/agent.rs`
+
+Os construtores `try_new` e `try_new_with_velocity` validam:
+- posição e velocidade finitas;
+- raio finito e não negativo;
+- massa inversa finita e não negativa.
+
+`inverse_mass == 0` representa agente estático.
+
+**Ponto importante:** todos os campos de `Agent` são públicos e mutáveis. Portanto, as garantias do construtor não são invariantes permanentes: código consumidor pode alterar posição, velocidade, raio ou massa inversa depois da criação. Além disso, `World::new` aceita um vetor de agentes sem revalidá-los. O solver deve ou documentar a precondição de estado válido, ou validar dados antes de usá-los em caminhos públicos. A auditoria ainda precisa verificar o contrato de `World::agents_mut`.
+
+### 8.2 Cenários de geração
+
+Arquivos:
+- `src/core/generation.rs`
+- `src/scenarios.rs`
+
+A geração uniforme é determinística por seed, usa ChaCha8 e posiciona centros com margem igual ao raio dentro dos limites. Sobreposições são permitidas intencionalmente.
+
+Os cenários disponíveis são:
+- `UniformDistribution`: distribuição no mundo inteiro;
+- `HighDensity`: distribuição dentro da região central que corresponde a metade da largura e altura do mundo;
+- `InitialOverlap`: grade com espaçamento de 1,5 raio, portanto vizinhos horizontais/verticais começam sobrepostos;
+- `HeadOnCollision`: duas fileiras alternadas com velocidades horizontais opostas.
+
+**Limitação dos benchmarks atuais:** o benchmark padrão usa `UniformDistribution`; ele não representa por si só o caso mais difícil de cluster/overlap. Para validar 100 mil entidades, precisamos rodar explicitamente os cenários de alta densidade e overlap inicial, e também cenários patológicos controlados (estrela, cadeia, coincidentes e massas variadas).
+
+### 8.3 Spatial hash
+
+Arquivo: `src/collision/spatial_hash.rs`
+
+A implementação:
+- insere o AABB completo de cada círculo em todas as células intersectadas;
+- calcula coordenadas de célula com `floor` em `f64`, inclusive para coordenadas negativas;
+- verifica overflow de coordenadas e de incremento de faixa;
+- evita duplicar pares ao processá-los apenas na célula compartilhada que corresponde ao máximo dos mínimos de célula dos dois AABBs;
+- aplica o mesmo predicado circular `overlaps` do detector brute-force;
+- ordena os pares ao final.
+
+Há testes de comparação com brute force para coordenadas negativas, raios variados, limites de célula, tangência, raio zero, AABBs grandes e múltiplas células.
+
+**Limite da validação existente:** `BruteForceDetector` e `SpatialHashDetector` chamam a mesma função `overlaps`, que usa `f32`. Logo, esses testes validam a consistência do broad phase com o brute force atual, mas não validam a correção numérica do predicado de contato. Um oráculo independente em `f64` continua necessário.
+
+**Risco de desempenho a medir:** o hash insere cada agente em todas as células cobertas pelo seu AABB. Um raio muito grande combinado com célula muito pequena pode gerar uma quantidade enorme de inserções e consumo de memória, mesmo sem muitos contatos reais. Não é uma falha de correção demonstrada, mas requer limites ou benchmark de pior caso se esses parâmetros puderem vir de dados externos.
+
+### 8.4 Benchmark: o que mede e o que não mede
+
+Arquivo: `src/benchmark.rs`
+
+O benchmark padrão considera populações de 1k, 10k, 50k e 100k, mas usa um único cenário selecionado por configuração. Compara detector espacial e vários solvers posicionais.
+
+Pontos positivos:
+- cada solver parte de snapshot idêntico;
+- warmups e repetições são configuráveis;
+- qualidade é avaliada fora da janela cronometrada;
+- tempos de solver incluem detecções internas, sem somar novamente a detecção isolada;
+- memória estimada dos agentes é distinguida de RSS do processo.
+
+Limitações:
+- `ImpulseSolver` é excluído porque o benchmark atual é posicional e não modela timestep/integração;
+- a qualidade final usa `evaluate_quality_transition`, que depende do detector e portanto herda a limitação f32 descrita acima;
+- o benchmark compara solvers, mas não mede diretamente curvas de penetração por iteração;
+- taxa equivalente de processamento não é FPS de renderização;
+- o benchmark usa raio e massa inversa uniformes nos casos gerados.
+
+### 8.5 Conclusão provisória sobre o broad phase
+
+A leitura do spatial hash não revelou até agora um erro evidente na estratégia de cobertura de AABBs ou deduplicação. Os testes existentes dão boa cobertura para casos comuns e fronteiras. Porém, como o brute force de comparação compartilha o predicado f32, ainda não podemos declarar a detecção matematicamente validada. A próxima verificação deve comparar os pares produzidos pelo broad phase com um oráculo independente em f64 e incluir fuzzing determinístico de posições/raios/escala.
+
+---
+
+## 9. Revisão do que é efetivamente comprovado
+
+- **Comprovado por código:** construtores de Agent validam dados; campos públicos permitem mutação posterior; World::new não revalida o vetor.
+- **Comprovado por código:** brute force e spatial hash compartilham o mesmo predicado de overlap f32.
+- **Comprovado por código:** spatial hash cobre AABBs completos e tem verificações de overflow de coordenadas/faixas.
+- **Comprovado por código:** os cenários e benchmark atuais têm raio/massa uniformes; o cenário padrão do benchmark é UniformDistribution.
+- **Não comprovado:** que o spatial hash perca pares em entradas válidas.
+- **Não comprovado:** que o Jacobi seja instável em todos os cenários densos.
+- **Não comprovado:** que a inconsistência f32/f64 seja a causa dominante dos erros CPU/GPU.
+- **Não comprovado:** que a CPU ou a GPU atual represente a solução física correta.
+
+## 10. Próxima etapa concreta
+
+1. Localizar o código de aplicação/runner para confirmar se existe pipeline que chama integração, solver posicional e impulso; a biblioteca atual não demonstra sozinha a ordem de execução do jogo.
+2. Criar o oráculo all-pairs em f64 para testes pequenos, sem reutilizar `overlaps`.
+3. Comparar spatial hash e brute force contra esse oráculo.
+4. Adicionar testes analíticos de conservação de centro de massa e momento para pares isolados.
+5. Adicionar cenários de cluster/estrela/coincidentes e curvas de qualidade por iteração.
