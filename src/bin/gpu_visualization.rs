@@ -73,7 +73,21 @@ struct GpuState {
     overflow_buffer: wgpu::Buffer,
     corrections_buffer: wgpu::Buffer,
     population: u32,
+    timestamp_query_set: Option<wgpu::QuerySet>,
+    timestamp_resolve_buffer: Option<wgpu::Buffer>,
+    timestamp_readback_buffer: Option<wgpu::Buffer>,
+    timestamp_period: f32,
+    profiled_steps: u32,
 }
+
+const PROFILE_STEPS: u32 = 120;
+const PROFILE_PASSES: [&str; 5] = [
+    "movement",
+    "grid_insert",
+    "candidate_search",
+    "correction",
+    "apply_correction",
+];
 
 impl App {
     fn new(population: usize) -> Self {
@@ -251,10 +265,16 @@ impl GpuState {
             .map_err(|error| format!("nenhum adaptador compativel com a janela: {error}"))?;
 
         let info = adapter.get_info();
+        let timestamp_supported = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let required_features = if timestamp_supported {
+            wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("collision-lab-gpu-2-device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::default(),
                 trace: wgpu::Trace::Off,
@@ -263,6 +283,31 @@ impl GpuState {
             })
             .await
             .map_err(|error| format!("falha ao criar device: {error}"))?;
+
+        let timestamp_query_set = timestamp_supported.then(|| {
+            device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("gpu-2-compute-pass-timestamps"),
+                ty: wgpu::QueryType::Timestamp,
+                count: PROFILE_STEPS * PROFILE_PASSES.len() as u32 * 2,
+            })
+        });
+        let timestamp_resolve_buffer = timestamp_supported.then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gpu-2-timestamp-resolve"),
+                size: u64::from(PROFILE_STEPS * PROFILE_PASSES.len() as u32 * 2) * 8,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        });
+        let timestamp_readback_buffer = timestamp_supported.then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("gpu-2-timestamp-readback"),
+                size: u64::from(PROFILE_STEPS * PROFILE_PASSES.len() as u32 * 2) * 8,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
+        let timestamp_period = queue.get_timestamp_period();
 
         let size = window.inner_size();
         let mut config = surface
@@ -807,7 +852,80 @@ impl GpuState {
             overflow_buffer,
             corrections_buffer,
             population: population as u32,
+            timestamp_query_set,
+            timestamp_resolve_buffer,
+            timestamp_readback_buffer,
+            timestamp_period,
+            profiled_steps: 0,
         })
+    }
+
+    fn collect_timestamp_results(&mut self) -> Result<serde_json::Value, Box<dyn Error>> {
+        let Some(query_set) = self.timestamp_query_set.as_ref() else {
+            return Ok(serde_json::json!({
+                "supported": false,
+                "reason": "adapter_does_not_support_timestamp_query"
+            }));
+        };
+        let query_count = self.profiled_steps * PROFILE_PASSES.len() as u32 * 2;
+        if query_count == 0 {
+            return Ok(serde_json::json!({
+                "supported": true,
+                "sampled_simulation_steps": 0,
+                "passes": {}
+            }));
+        }
+
+        let resolve_buffer = self.timestamp_resolve_buffer.as_ref().unwrap();
+        let readback_buffer = self.timestamp_readback_buffer.as_ref().unwrap();
+        let byte_count = u64::from(query_count) * 8;
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gpu-2-timestamp-resolve-encoder"),
+        });
+        encoder.resolve_query_set(query_set, 0..query_count, resolve_buffer, 0);
+        encoder.copy_buffer_to_buffer(resolve_buffer, 0, readback_buffer, 0, byte_count);
+        self.queue.submit([encoder.finish()]);
+
+        let slice = readback_buffer.slice(0..byte_count);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        receiver.recv()??;
+        let mapped = slice.get_mapped_range();
+        let timestamps: Vec<u64> = mapped
+            .chunks_exact(8)
+            .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
+        drop(mapped);
+        readback_buffer.unmap();
+
+        let mut totals_ns = [0.0_f64; 5];
+        for step in 0..self.profiled_steps as usize {
+            for pass in 0..5 {
+                let index = step * 10 + pass * 2;
+                let ticks = timestamps[index + 1].saturating_sub(timestamps[index]);
+                totals_ns[pass] += ticks as f64 * f64::from(self.timestamp_period);
+            }
+        }
+        let samples = f64::from(self.profiled_steps);
+        let averages_us: Vec<f64> = totals_ns.iter().map(|value| value / samples / 1000.0).collect();
+        let total_us: f64 = averages_us.iter().sum();
+        let mut passes = serde_json::Map::new();
+        for (index, name) in PROFILE_PASSES.iter().enumerate() {
+            passes.insert((*name).to_string(), serde_json::json!({
+                "average_microseconds_per_step": averages_us[index],
+                "share_of_five_passes_percent": if total_us > 0.0 { averages_us[index] / total_us * 100.0 } else { 0.0 }
+            }));
+        }
+        Ok(serde_json::json!({
+            "supported": true,
+            "sampled_simulation_steps": self.profiled_steps,
+            "timestamp_period_nanoseconds": self.timestamp_period,
+            "passes": passes,
+            "average_total_compute_microseconds_per_step": total_us
+        }))
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -848,10 +966,19 @@ impl GpuState {
             });
 
         for _ in 0..simulation_steps {
+            let profile_step = self.profiled_steps;
+            let profile_base = profile_step * PROFILE_PASSES.len() as u32 * 2;
             {
+                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
+                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(profile_base),
+                        end_of_pass_write_index: Some(profile_base + 1),
+                    })
+                });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("gpu-collision-movement-pass"),
-                    timestamp_writes: None,
+                    timestamp_writes,
                 });
                 pass.set_pipeline(&self.movement_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
@@ -862,9 +989,16 @@ impl GpuState {
             encoder.clear_buffer(&self.bucket_counts_buffer, 0, None);
             encoder.clear_buffer(&self.overflow_buffer, 0, None);
             {
+                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
+                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(profile_base + 2),
+                        end_of_pass_write_index: Some(profile_base + 3),
+                    })
+                });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("gpu-collision-grid-insert-pass"),
-                    timestamp_writes: None,
+                    timestamp_writes,
                 });
                 pass.set_pipeline(&self.insert_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
@@ -873,9 +1007,16 @@ impl GpuState {
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
             {
+                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
+                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(profile_base + 4),
+                        end_of_pass_write_index: Some(profile_base + 5),
+                    })
+                });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("gpu-collision-candidate-pass"),
-                    timestamp_writes: None,
+                    timestamp_writes,
                 });
                 pass.set_pipeline(&self.candidates_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
@@ -884,9 +1025,16 @@ impl GpuState {
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
             {
+                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
+                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(profile_base + 6),
+                        end_of_pass_write_index: Some(profile_base + 7),
+                    })
+                });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("gpu-collision-correction-pass"),
-                    timestamp_writes: None,
+                    timestamp_writes,
                 });
                 pass.set_pipeline(&self.correction_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
@@ -895,15 +1043,27 @@ impl GpuState {
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
             {
+                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
+                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(profile_base + 8),
+                        end_of_pass_write_index: Some(profile_base + 9),
+                    })
+                });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("gpu-collision-apply-pass"),
-                    timestamp_writes: None,
+                    timestamp_writes,
                 });
                 pass.set_pipeline(&self.apply_pipeline);
                 pass.set_bind_group(0, &self.movement_bind_group, &[]);
                 pass.set_bind_group(1, &self.grid_bind_group, &[]);
                 pass.set_bind_group(2, &self.correction_bind_group, &[]);
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
+            }
+        }
+
+            if profile_step < PROFILE_STEPS && self.timestamp_query_set.is_some() {
+                self.profiled_steps += 1;
             }
         }
 
@@ -943,7 +1103,7 @@ impl GpuState {
     }
 }
 
-fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
+fn write_test_results(app: &mut App) -> Result<(), Box<dyn Error>> {
     let Some(started_at) = app.run_started_at else {
         return Ok(());
     };
@@ -970,6 +1130,10 @@ fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
         .as_ref()
         .map(|gpu| (gpu.adapter_name.as_str(), format!("{:?}", gpu.backend)))
         .unwrap_or(("unknown", "unknown".to_string()));
+    let gpu_profiling = match app.gpu.as_mut() {
+        Some(gpu) => gpu.collect_timestamp_results()?,
+        None => serde_json::json!({"supported": false, "reason": "gpu_not_initialized"}),
+    };
 
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
 
@@ -993,6 +1157,7 @@ fn write_test_results(app: &App) -> Result<(), Box<dyn Error>> {
             "total_presented_frames": app.total_rendered_frames,
             "average_fps_over_wall_time": average_fps
         },
+        "gpu_compute_profiling": gpu_profiling,
         "duration": {
             "total_seconds": elapsed_seconds,
             "paused_seconds": paused.as_secs_f64(),
@@ -1063,6 +1228,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(error) = app.initialization_error.as_ref() {
         return Err(error.clone().into());
     }
-    write_test_results(&app)?;
+    write_test_results(&mut app)?;
     Ok(())
 }
