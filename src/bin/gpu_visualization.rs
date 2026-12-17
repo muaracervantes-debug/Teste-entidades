@@ -1060,8 +1060,6 @@ impl GpuState {
                 pass.set_bind_group(2, &self.correction_bind_group, &[]);
                 pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
             }
-        }
-
             if profile_step < PROFILE_STEPS && self.timestamp_query_set.is_some() {
                 self.profiled_steps += 1;
             }
