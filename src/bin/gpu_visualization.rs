@@ -652,9 +652,9 @@ impl GpuState {
             label: Some("gpu-collision-correction-bind-group"),
             layout: &correction_bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: corrections_buffer.as_entire_binding(),
-                }],
+                binding: 0,
+                resource: corrections_buffer.as_entire_binding(),
+            }],
         });
 
         let render_bind_group_layout =
