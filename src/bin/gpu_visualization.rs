@@ -45,6 +45,10 @@ struct App {
     run_started_at: Option<Instant>,
     total_rendered_frames: u64,
     total_simulation_steps: u64,
+    render_call_time_total: Duration,
+    render_call_time_max: Duration,
+    render_attempts: u64,
+    surface_acquisition_misses: u64,
     total_paused: Duration,
     pause_started_at: Option<Instant>,
 }
@@ -106,6 +110,10 @@ impl App {
             run_started_at: None,
             total_rendered_frames: 0,
             total_simulation_steps: 0,
+            render_call_time_total: Duration::ZERO,
+            render_call_time_max: Duration::ZERO,
+            render_attempts: 0,
+            surface_acquisition_misses: 0,
             total_paused: Duration::ZERO,
             pause_started_at: None,
         }
@@ -212,8 +220,17 @@ impl ApplicationHandler for App {
                         (self.simulation_accumulator / f64::from(DT)).floor() as u32
                     };
 
-                    match gpu.render(simulation_steps) {
+                    let render_call_started = Instant::now();
+                    let render_result = gpu.render(simulation_steps);
+                    let render_call_elapsed = render_call_started.elapsed();
+                    self.render_call_time_total += render_call_elapsed;
+                    self.render_call_time_max = self.render_call_time_max.max(render_call_elapsed);
+                    self.render_attempts += 1;
+                    match render_result {
                         Ok(rendered) => {
+                            if !rendered {
+                                self.surface_acquisition_misses += 1;
+                            }
                             if rendered {
                                 self.total_rendered_frames += 1;
                                 self.total_simulation_steps += u64::from(simulation_steps);
@@ -1129,6 +1146,11 @@ fn write_test_results(app: &mut App) -> Result<(), Box<dyn Error>> {
     } else {
         0.0
     };
+    let average_render_call_us = if app.render_attempts > 0 {
+        app.render_call_time_total.as_secs_f64() * 1_000_000.0 / app.render_attempts as f64
+    } else {
+        0.0
+    };
     let (adapter_name, backend) = app
         .gpu
         .as_ref()
@@ -1160,6 +1182,13 @@ fn write_test_results(app: &mut App) -> Result<(), Box<dyn Error>> {
         "rendering": {
             "total_presented_frames": app.total_rendered_frames,
             "average_fps_over_wall_time": average_fps
+        },
+        "cpu_frame_submission_profiling": {
+            "render_attempts": app.render_attempts,
+            "surface_acquisition_misses": app.surface_acquisition_misses,
+            "average_render_call_microseconds": average_render_call_us,
+            "max_render_call_microseconds": app.render_call_time_max.as_secs_f64() * 1_000_000.0,
+            "note": "CPU wall time inside render(): surface acquisition, command encoding, queue submission and present; GPU execution after submission is asynchronous."
         },
         "gpu_compute_profiling": gpu_profiling,
         "duration": {
