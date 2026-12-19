@@ -67,15 +67,12 @@ struct GpuState {
     movement_pipeline: wgpu::ComputePipeline,
     insert_pipeline: wgpu::ComputePipeline,
     candidates_pipeline: wgpu::ComputePipeline,
-    correction_pipeline: wgpu::ComputePipeline,
     apply_pipeline: wgpu::ComputePipeline,
     movement_bind_group: wgpu::BindGroup,
     grid_bind_group: wgpu::BindGroup,
     correction_bind_group: wgpu::BindGroup,
     bucket_counts_buffer: wgpu::Buffer,
     bucket_entries_buffer: wgpu::Buffer,
-    candidate_counts_buffer: wgpu::Buffer,
-    candidates_buffer: wgpu::Buffer,
     overflow_buffer: wgpu::Buffer,
     corrections_buffer: wgpu::Buffer,
     population: u32,
@@ -87,11 +84,10 @@ struct GpuState {
 }
 
 const PROFILE_STEPS: u32 = 120;
-const PROFILE_PASSES: [&str; 5] = [
+const PROFILE_PASSES: [&str; 4] = [
     "movement",
     "grid_insert",
-    "candidate_search",
-    "correction",
+    "candidate_search_and_correction",
     "apply_correction",
 ];
 
@@ -365,9 +361,7 @@ impl GpuState {
 
                     @group(1) @binding(0) var<storage, read_write> bucket_counts: array<atomic<u32>>;
                     @group(1) @binding(1) var<storage, read_write> bucket_entries: array<u32>;
-                    @group(1) @binding(2) var<storage, read_write> candidate_counts: array<u32>;
-                    @group(1) @binding(3) var<storage, read_write> candidates: array<u32>;
-                    @group(1) @binding(4) var<storage, read_write> overflow: array<atomic<u32>>;
+                    @group(1) @binding(2) var<storage, read_write> overflow: array<atomic<u32>>;
                     @group(2) @binding(0) var<storage, read_write> corrections: array<vec2<f32>>;
 
                     const CELL_SIZE: f32 = 0.009;
@@ -418,6 +412,7 @@ impl GpuState {
                         let position = agents[index].position;
                         let base_cell = cell_of(position);
                         var found = 0u;
+                        var total_correction = vec2<f32>(0.0, 0.0);
                         for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
                             for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
                                 let target_cell = base_cell + vec2<i32>(dx, dy);
@@ -432,9 +427,24 @@ impl GpuState {
                                     let other = bucket_entries[bucket * BUCKET_CAPACITY + slot];
                                     if (other != index) {
                                         let delta = position - agents[other].position;
-                                        if (dot(delta, delta) < DIAMETER_SQUARED) {
+                                        let distance_squared = dot(delta, delta);
+                                        if (distance_squared < DIAMETER_SQUARED) {
                                             if (found < MAX_CANDIDATES) {
-                                                candidates[index * MAX_CANDIDATES + found] = other;
+                                                let distance = sqrt(distance_squared);
+                                                var normal: vec2<f32>;
+                                                if (distance_squared > 1.0e-12) {
+                                                    normal = delta / distance;
+                                                } else {
+                                                    let direction = select(-1.0, 1.0, index < other);
+                                                    if (((index + other) & 1u) == 0u) {
+                                                        normal = vec2<f32>(direction, 0.0);
+                                                    } else {
+                                                        normal = vec2<f32>(0.0, direction);
+                                                    }
+                                                }
+                                                let penetration = DIAMETER - distance;
+                                                total_correction = total_correction +
+                                                    normal * penetration * 0.5 * RELAXATION;
                                             } else {
                                                 atomicAdd(&overflow[1], 1u);
                                             }
@@ -444,36 +454,7 @@ impl GpuState {
                                 }
                             }
                         }
-                        candidate_counts[index] = min(found, MAX_CANDIDATES);
-                    }
-
-                    @compute @workgroup_size(256)
-                    fn calculate_corrections(@builtin(global_invocation_id) id: vec3<u32>) {
-                        let index = id.x;
-                        if (index >= arrayLength(&agents)) { return; }
-                        var total = vec2<f32>(0.0, 0.0);
-                        let count = candidate_counts[index];
-                        for (var slot = 0u; slot < count; slot = slot + 1u) {
-                            let other = candidates[index * MAX_CANDIDATES + slot];
-                            let delta = agents[index].position - agents[other].position;
-                            let distance_squared = dot(delta, delta);
-                            if (distance_squared >= DIAMETER_SQUARED) { continue; }
-                            let distance = sqrt(distance_squared);
-                            var normal: vec2<f32>;
-                            if (distance_squared > 1.0e-12) {
-                                normal = delta / distance;
-                            } else {
-                                let direction = select(-1.0, 1.0, index < other);
-                                if (((index + other) & 1u) == 0u) {
-                                    normal = vec2<f32>(direction, 0.0);
-                                } else {
-                                    normal = vec2<f32>(0.0, direction);
-                                }
-                            }
-                            let penetration = DIAMETER - distance;
-                            total = total + normal * penetration * 0.5 * RELAXATION;
-                        }
-                        corrections[index] = total;
+                        corrections[index] = total_correction;
                     }
 
                     @compute @workgroup_size(256)
@@ -546,26 +527,6 @@ impl GpuState {
                         },
                         count: None,
                     },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 3,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 4,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: false },
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
                 ],
             });
         let correction_bind_group_layout =
@@ -618,15 +579,6 @@ impl GpuState {
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 cache: None,
             });
-        let correction_pipeline =
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("gpu-collision-correction-pipeline"),
-                layout: Some(&compute_pipeline_layout),
-                module: &compute_shader,
-                entry_point: Some("calculate_corrections"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            });
         let apply_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("gpu-collision-apply-pipeline"),
             layout: Some(&compute_pipeline_layout),
@@ -663,18 +615,6 @@ impl GpuState {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let candidate_counts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu-collision-candidate-counts"),
-            size: u64::from(population as u32) * 4,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let candidates_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu-collision-candidates"),
-            size: u64::from(population as u32) * u64::from(MAX_CANDIDATES) * 4,
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
         let overflow_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu-collision-overflow"),
             size: 8,
@@ -702,14 +642,6 @@ impl GpuState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: candidate_counts_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: candidates_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
                     resource: overflow_buffer.as_entire_binding(),
                 },
             ],
@@ -858,15 +790,12 @@ impl GpuState {
             movement_pipeline,
             insert_pipeline,
             candidates_pipeline,
-            correction_pipeline,
             apply_pipeline,
             movement_bind_group,
             grid_bind_group,
             correction_bind_group,
             bucket_counts_buffer,
             bucket_entries_buffer,
-            candidate_counts_buffer,
-            candidates_buffer,
             overflow_buffer,
             corrections_buffer,
             population: population as u32,
@@ -921,10 +850,10 @@ impl GpuState {
         drop(mapped);
         readback_buffer.unmap();
 
-        let mut totals_ns = [0.0_f64; 5];
+        let mut totals_ns = [0.0_f64; 4];
         for step in 0..self.profiled_steps as usize {
-            for pass in 0..5 {
-                let index = step * 10 + pass * 2;
+            for pass in 0..4 {
+                let index = step * 8 + pass * 2;
                 let ticks = timestamps[index + 1].saturating_sub(timestamps[index]);
                 totals_ns[pass] += ticks as f64 * f64::from(self.timestamp_period);
             }
@@ -1038,7 +967,7 @@ impl GpuState {
                     })
                 });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("gpu-collision-candidate-pass"),
+                    label: Some("gpu-collision-candidate-correction-pass"),
                     timestamp_writes,
                 });
                 pass.set_pipeline(&self.candidates_pipeline);
@@ -1053,24 +982,6 @@ impl GpuState {
                         query_set,
                         beginning_of_pass_write_index: Some(profile_base + 6),
                         end_of_pass_write_index: Some(profile_base + 7),
-                    })
-                });
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("gpu-collision-correction-pass"),
-                    timestamp_writes,
-                });
-                pass.set_pipeline(&self.correction_pipeline);
-                pass.set_bind_group(0, &self.movement_bind_group, &[]);
-                pass.set_bind_group(1, &self.grid_bind_group, &[]);
-                pass.set_bind_group(2, &self.correction_bind_group, &[]);
-                pass.dispatch_workgroups(self.population.div_ceil(WORKGROUP_SIZE), 1, 1);
-            }
-            {
-                let timestamp_writes = self.timestamp_query_set.as_ref().and_then(|query_set| {
-                    (profile_step < PROFILE_STEPS).then_some(wgpu::ComputePassTimestampWrites {
-                        query_set,
-                        beginning_of_pass_write_index: Some(profile_base + 8),
-                        end_of_pass_write_index: Some(profile_base + 9),
                     })
                 });
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
