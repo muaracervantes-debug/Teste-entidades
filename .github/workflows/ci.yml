@@ -2,7 +2,7 @@ name: Windows CI
 
 on:
   push:
-    branches: [main, run-jacobi-benchmark]
+    branches: [main, run-jacobi-benchmark, experiment/gpu-simulation]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,14 +26,15 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Check formatting
+      - name: Verify formatting
         run: cargo fmt --all -- --check
 
       - name: Run tests (headless)
         run: cargo test --all-targets
 
+      # Includes the isolated CPU/GPU division experiment.
       - name: Check desktop feature
-        run: cargo check --features desktop
+        run: cargo check --features desktop --bin gpu-probe --bin gpu-movement --bin gpu-visualization --bin gpu-broadphase --bin gpu-narrow-phase --bin gpu-overlap-resolution --bin gpu-overlap-csr-audit --bin gpu-overlap-math-probe --bin gpu-overlap-division-probe
 
   benchmark:
     name: Full benchmark (Windows)

@@ -14,9 +14,59 @@ path = "src/lib.rs"
 name = "collision-lab"
 path = "src/main.rs"
 
+[[bin]]
+name = "gpu-probe"
+path = "src/bin/gpu_probe.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-movement"
+path = "src/bin/gpu_movement.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-broadphase"
+path = "src/bin/gpu_broadphase.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-narrow-phase"
+path = "src/bin/gpu_narrow_phase.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-overlap-resolution"
+path = "src/bin/gpu_overlap_resolution.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-overlap-csr-audit"
+path = "src/bin/gpu_overlap_csr_audit.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-overlap-math-probe"
+path = "src/bin/gpu_overlap_math_probe.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-overlap-division-probe"
+path = "src/bin/gpu_overlap_division_probe.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-diagnostic"
+path = "src/bin/gpu_diagnostic.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "gpu-visualization"
+path = "src/bin/gpu_visualization.rs"
+required-features = ["desktop"]
+
 [features]
 default = []
-desktop = ["dep:winit", "dep:wgpu"]
+desktop = ["dep:winit", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 [dependencies]
 glam = "0.34.1"
@@ -24,6 +74,8 @@ rand = "0.9"
 rand_chacha = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+bytemuck = { version = "1", features = ["derive"], optional = true }
+pollster = { version = "0.4", optional = true }
 winit = { version = "0.30.13", optional = true }
 wgpu = { version = "31.0.1", optional = true }
 
