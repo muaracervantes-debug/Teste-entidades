@@ -22,7 +22,8 @@ const GRID_CELL_COUNT: u32 = GRID_WIDTH * GRID_WIDTH;
 const BUCKET_CAPACITY: u32 = 32;
 const MAX_CANDIDATES: u32 = 72;
 const RELAXATION: f32 = 0.8;
-const DT: f32 = 1.0 / 60.0;
+// Cenário experimental: 60 FPS de renderização com 8 atualizações físicas por segundo.
+const DT: f32 = 1.0 / 8.0;
 const MAX_SIMULATION_STEPS_PER_FRAME: u32 = 2;
 
 #[repr(C)]
@@ -123,7 +124,7 @@ impl ApplicationHandler for App {
         }
 
         let attributes = Window::default_attributes()
-            .with_title("Collision Lab | GPU-2 | 100k entities")
+            .with_title("Collision Lab | GPU-2")
             .with_inner_size(PhysicalSize::new(1280, 720));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
